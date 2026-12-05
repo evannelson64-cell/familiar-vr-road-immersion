@@ -127,6 +127,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 
 // ---------------------------------------------------------------------------
 // UI helpers
@@ -168,6 +169,11 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbfd8ea);
 
+// In VR the cockpit stays at the origin and this group carries the whole
+// neighborhood past it, which is both comfortable and matches the sand table.
+const world = new THREE.Group();
+scene.add(world);
+
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 14000);
 const rig = new THREE.Group();
 rig.add(camera);
@@ -204,6 +210,7 @@ const state = {
   bounds: null,
   height: null,
   solid: null,
+  trees: null,
   addr: new THREE.Vector3(),
   spawn: { x: 0, z: 0, yaw: 0 },
   mode: 'orbit',
@@ -213,6 +220,197 @@ const state = {
 
 const keys = new Set();
 const input = { steer: 0, throttle: 0, brake: 0, handbrake: false };
+
+// ---------------------------------------------------------------------------
+// Hands-on-wheel steering (ported from the Road Sand Table)
+//
+// The steering angle is the polar angle of each hand around the wheel axis,
+// measured in the tilted wheel plane. Reaching past the rim, pulling a hand
+// toward your chest, or drifting off the plane changes nothing, so stretched
+// controllers still report the intended angle. Both hands must squeeze the
+// lower grips and sit near the rim; the wheel follows the average rotation.
+// ---------------------------------------------------------------------------
+const WHEEL_DEFAULTS = {
+  lockToLock: Math.PI * 3,
+  rimRadius: 0.168,
+  grabDistance: 0.12,
+  releaseDistance: 0.45,
+  gripOn: 0.6,
+  gripOff: 0.35,
+  minRadius: 0.04,
+  outputSmoothing: 26,
+  centerRate: 1.0,
+  centerRatePerMps: 0.2,
+  stickRate: 5,
+};
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const wrapAngle = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
+const EYE = new THREE.Vector3(-0.34, 1.2, -0.04);
+const WHEEL_CENTER = { x: -0.34, y: 0.88, z: -0.66 };
+const WHEEL_TILT = -0.4;
+
+/** Wheel-plane basis for a wheel tilted about X (Three.js rotation.x). */
+function wheelBasis(tilt) {
+  const sin = Math.sin(tilt);
+  const cos = Math.cos(tilt);
+  return {
+    right: { x: 1, y: 0, z: 0 },
+    up: { x: 0, y: cos, z: sin },
+    normal: { x: 0, y: -sin, z: cos },
+  };
+}
+
+const dot3 = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+
+function createHandState() {
+  return { held: false, lastTheta: 0, ghost: null, theta: 0, rho: 0, rimDistance: Infinity };
+}
+
+class SteeringWheel {
+  constructor({ center, tilt = 0 }, options = {}) {
+    this.options = { ...WHEEL_DEFAULTS, ...options };
+    this.center = center;
+    this.basis = wheelBasis(tilt);
+    this.angle = 0;
+    this.steer = 0;
+    this.hands = { left: createHandState(), right: createHandState() };
+  }
+
+  get halfLock() {
+    return this.options.lockToLock / 2;
+  }
+
+  /** Polar position of a point in the wheel plane. */
+  measure(point) {
+    const d = {
+      x: point.x - this.center.x,
+      y: point.y - this.center.y,
+      z: point.z - this.center.z,
+    };
+    const px = dot3(d, this.basis.right);
+    const py = dot3(d, this.basis.up);
+    const pz = dot3(d, this.basis.normal);
+    const rho = Math.hypot(px, py);
+    return {
+      theta: Math.atan2(py, px),
+      rho,
+      rimDistance: Math.hypot(rho - this.options.rimRadius, pz),
+    };
+  }
+
+  rimPoint(theta) {
+    const radius = this.options.rimRadius;
+    const { right, up } = this.basis;
+    const cos = Math.cos(theta) * radius;
+    const sin = Math.sin(theta) * radius;
+    return {
+      x: this.center.x + right.x * cos + up.x * sin,
+      y: this.center.y + right.y * cos + up.y * sin,
+      z: this.center.z + right.z * cos + up.z * sin,
+    };
+  }
+
+  update(dt, hands, speed = 0, stick = 0, grips = {}) {
+    const opts = this.options;
+    const events = [];
+    let sumDelta = 0;
+    let sumWeight = 0;
+
+    for (const side of ['left', 'right']) {
+      const hand = this.hands[side];
+      const point = hands?.[side];
+      const grip = grips?.[side] ?? 0;
+      if (!point) {
+        hand.held = false;
+        hand.ghost = null;
+        continue;
+      }
+
+      const m = this.measure(point);
+      hand.theta = m.theta;
+      hand.rho = m.rho;
+      hand.rimDistance = m.rimDistance;
+
+      const gripping = hand.held ? grip >= opts.gripOff : grip >= opts.gripOn;
+      if (!hand.held && gripping && m.rimDistance <= opts.grabDistance && m.rho >= opts.minRadius) {
+        hand.held = true;
+        hand.lastTheta = m.theta;
+        events.push({ type: 'grab', side });
+      } else if (hand.held && (!gripping || m.rimDistance >= opts.releaseDistance)) {
+        hand.held = false;
+        events.push({ type: 'release', side });
+      }
+
+      if (hand.held) {
+        if (m.rho >= opts.minRadius) {
+          const delta = wrapAngle(m.theta - hand.lastTheta);
+          hand.lastTheta = m.theta;
+          const weight = clamp((m.rho - opts.minRadius) / 0.08, 0.1, 1);
+          sumDelta += delta * weight;
+          sumWeight += weight;
+        }
+        hand.ghost = this.rimPoint(hand.lastTheta);
+      } else {
+        hand.ghost = null;
+      }
+    }
+
+    const anyHeld = this.hands.left.held || this.hands.right.held;
+    const bothHeld = this.hands.left.held && this.hands.right.held;
+    const half = this.halfLock;
+
+    if (bothHeld) {
+      if (sumWeight > 0) {
+        this.angle = clamp(this.angle + sumDelta / sumWeight, -half, half);
+      }
+    } else if (anyHeld) {
+      // One hand on the wheel holds the angle rather than steering.
+    } else if (Math.abs(stick) > 0.001) {
+      const target = clamp(stick, -1, 1) * half;
+      const step = opts.stickRate * dt;
+      this.angle += clamp(target - this.angle, -step, step);
+    } else {
+      const step = (opts.centerRate + opts.centerRatePerMps * Math.abs(speed)) * dt;
+      this.angle += clamp(-this.angle, -step, step);
+    }
+
+    const target = clamp(this.angle / half, -1, 1);
+    const blend = 1 - Math.exp(-opts.outputSmoothing * dt);
+    this.steer += (target - this.steer) * blend;
+
+    return {
+      angle: this.angle,
+      wheelAngle: this.angle,
+      steer: this.steer,
+      held: { left: this.hands.left.held, right: this.hands.right.held },
+      ghost: { left: this.hands.left.ghost, right: this.hands.right.ghost },
+      events,
+    };
+  }
+
+  reset() {
+    this.angle = 0;
+    this.steer = 0;
+    this.hands.left = createHandState();
+    this.hands.right = createHandState();
+  }
+}
+
+const steeringWheel = new SteeringWheel(
+  { center: WHEEL_CENTER, tilt: WHEEL_TILT },
+  { rimRadius: 0.168 }
+);
+
+const vr = {
+  grips: [],
+  ghosts: { left: null, right: null },
+  frame: null,
+  seated: false,
+  presentingFrames: 0,
+  lastControllers: null,
+  previousSecondary: false,
+  hands: {},
+};
 
 window.addEventListener('keydown', (event) => {
   if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
@@ -314,6 +512,130 @@ class SolidGrid {
   }
 }
 
+/**
+ * Nearby tree trunks, bucketed into an 8 m grid. Trees are soft obstacles:
+ * the car is pushed out instead of being stopped dead, so a hillside grove
+ * cannot wedge it in place.
+ */
+class TreeField {
+  constructor(trees, center, cell = 8) {
+    this.cell = cell;
+    this.map = new Map();
+    for (const tree of trees ?? []) {
+      const x = tree[0] - center.x;
+      const z = tree[1] - center.z;
+      const key = `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+      let list = this.map.get(key);
+      if (!list) { list = []; this.map.set(key, list); }
+      list.push({ x, z });
+    }
+  }
+  near(x, z, radius = 2.5) {
+    const r = Math.ceil(radius / this.cell);
+    const cx = Math.floor(x / this.cell);
+    const cz = Math.floor(z / this.cell);
+    const out = [];
+    for (let dz = -r; dz <= r; dz += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        const list = this.map.get(`${cx + dx},${cz + dz}`);
+        if (!list) continue;
+        for (const tree of list) {
+          if ((tree.x - x) ** 2 + (tree.z - z) ** 2 <= radius * radius) out.push(tree);
+        }
+      }
+    }
+    return out;
+  }
+}
+
+/**
+ * Collision boxes from the building / water triangle meshes, for push-out
+ * resolution. The sand table resolves a car-shaped circle out of these boxes
+ * instead of hard-stopping, so hills and groves cannot wedge it in place.
+ */
+function collectBoxes(meshes, bounds, step = 2) {
+  const boxes = [];
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (const mesh of meshes) {
+    if (!mesh) continue;
+    mesh.updateMatrixWorld(true);
+    const pos = mesh.geometry.attributes.position;
+    for (let i = 0; i + 2 < pos.count; i += 3) {
+      a.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, i + 1).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, i + 2).applyMatrix4(mesh.matrixWorld);
+      const minX = Math.min(a.x, b.x, c.x);
+      const maxX = Math.max(a.x, b.x, c.x);
+      const minZ = Math.min(a.z, b.z, c.z);
+      const maxZ = Math.max(a.z, b.z, c.z);
+      const areaCells = ((maxX - minX) / step + 1) * ((maxZ - minZ) / step + 1);
+      if (areaCells > 20000) continue; // degenerate giant triangle
+      boxes.push({
+        minX: minX - step,
+        maxX: maxX + step,
+        minZ: minZ - step,
+        maxZ: maxZ + step,
+      });
+    }
+  }
+  return boxes;
+}
+
+class BoxIndex {
+  constructor(boxes, cell = 40) {
+    this.cell = cell;
+    this.boxes = boxes;
+    this.cells = new Map();
+    boxes.forEach((box, id) => {
+      for (let cx = Math.floor(box.minX / cell); cx <= Math.floor(box.maxX / cell); cx += 1) {
+        for (let cz = Math.floor(box.minZ / cell); cz <= Math.floor(box.maxZ / cell); cz += 1) {
+          const key = `${cx}:${cz}`;
+          let bucket = this.cells.get(key);
+          if (!bucket) { bucket = []; this.cells.set(key, bucket); }
+          bucket.push(id);
+        }
+      }
+    });
+  }
+
+  /** Push a car-shaped circle out of the nearest building boxes. Returns a correction. */
+  resolve(x, z, radius) {
+    const key = `${Math.floor(x / this.cell)}:${Math.floor(z / this.cell)}`;
+    const bucket = this.cells.get(key);
+    if (!bucket) return null;
+    let correction = null;
+    for (const id of bucket) {
+      const box = this.boxes[id];
+      const nearestX = Math.max(box.minX, Math.min(x, box.maxX));
+      const nearestZ = Math.max(box.minZ, Math.min(x, box.maxZ));
+      const dx = x - nearestX;
+      const dz = z - nearestZ;
+      const distance = Math.hypot(dx, dz);
+      if (distance >= radius) continue;
+      if (distance > 0.0001) {
+        const push = (radius - distance) + 0.05;
+        correction ??= { x: 0, z: 0 };
+        correction.x += (dx / distance) * push;
+        correction.z += (dz / distance) * push;
+      } else {
+        // Inside the footprint: eject towards the nearest edge.
+        const options = [
+          { x: box.minX - radius - x, z: 0 },
+          { x: box.maxX + radius - x, z: 0 },
+          { x: 0, z: box.minZ - radius - z },
+          { x: 0, z: box.maxZ + radius - z },
+        ].sort((a, b) => Math.abs(a.x + a.z) - Math.abs(b.x + b.z));
+        correction ??= { x: 0, z: 0 };
+        correction.x += options[0].x;
+        correction.z += options[0].z;
+      }
+    }
+    return correction;
+  }
+}
+
 function pointInTriangle(px, pz, ax, az, bx, bz, cx, cz) {
   const d1 = (px - bx) * (az - bz) - (ax - bx) * (pz - bz);
   const d2 = (px - cx) * (bz - cz) - (bx - cx) * (pz - cz);
@@ -323,7 +645,7 @@ function pointInTriangle(px, pz, ax, az, bx, bz, cx, cz) {
   return !(neg && pos);
 }
 
-function buildSolidGrid(meshes, bounds, trees, center, step = 2) {
+function buildSolidGrid(meshes, bounds, step = 2) {
   const nx = Math.ceil((bounds.maxX - bounds.minX) / step) + 1;
   const nz = Math.ceil((bounds.maxZ - bounds.minZ) / step) + 1;
   const data = new Uint8Array(nx * nz);
@@ -374,27 +696,6 @@ function buildSolidGrid(meshes, bounds, trees, center, step = 2) {
     }
   }
 
-  // Tree trunks: solid so the car cannot drive through them, without the full
-  // one-cell padding (that would make narrow streets feel walled in).
-  if (trees) {
-    const radius = 2.4;
-    for (const tree of trees) {
-      const tx = tree[0] - center.x;
-      const tz = tree[1] - center.z;
-      const ix0 = Math.max(0, Math.floor((tx - radius - bounds.minX) / step));
-      const ix1 = Math.min(nx - 1, Math.ceil((tx + radius - bounds.minX) / step));
-      const iz0 = Math.max(0, Math.floor((tz - radius - bounds.minZ) / step));
-      const iz1 = Math.min(nz - 1, Math.ceil((tz + radius - bounds.minZ) / step));
-      for (let iz = iz0; iz <= iz1; iz += 1) {
-        const cz = bounds.minZ + (iz + 0.5) * step;
-        for (let ix = ix0; ix <= ix1; ix += 1) {
-          const cx = bounds.minX + (ix + 0.5) * step;
-          if ((cx - tx) ** 2 + (cz - tz) ** 2 <= radius * radius) dilated[iz * nx + ix] = 1;
-        }
-      }
-    }
-  }
-
   return new SolidGrid(nx, nz, step, bounds.minX, bounds.minZ, dilated);
 }
 
@@ -439,7 +740,7 @@ ring.position.y = 0.6;
 const label = labelSprite('Tuma Rd');
 label.position.set(0, 40, 0);
 pin.add(pole, head, ring, label);
-scene.add(pin);
+world.add(pin);
 
 // ---------------------------------------------------------------------------
 // Car
@@ -538,47 +839,138 @@ cockpit.visible = false;
 rig.add(cockpit);
 const cockpitWheel = new THREE.Group();
 
+/** A simple virtual hand whose fingers curl with the lower grip. */
+function createGhostHand() {
+  const group = new THREE.Group();
+  const material = new THREE.MeshBasicMaterial({ color: 0xd7dde0 });
+  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, 0.09), material);
+  group.add(palm);
+  group.userData.fingers = [];
+  for (let i = 0; i < 4; i += 1) {
+    const pivot = new THREE.Group();
+    pivot.position.set(-0.024 + i * 0.016, -0.005, -0.045);
+    const finger = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.02, 0.05), material);
+    finger.position.set(0, 0, -0.025);
+    pivot.add(finger);
+    group.add(pivot);
+    group.userData.fingers.push(pivot);
+  }
+  group.visible = false;
+  return group;
+}
+
+function setGhostGrip(hand, amount) {
+  const curl = Math.max(0, Math.min(1, amount)) * 1.3;
+  for (const pivot of hand.userData.fingers ?? []) {
+    pivot.rotation.x = curl;
+  }
+}
+
 function makeCockpit() {
-  const bodyMat = new THREE.MeshBasicMaterial({ color: 0x2f6f9e });
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0x151c23 });
-  const trimMat = new THREE.MeshBasicMaterial({ color: 0x2b3540 });
-  const wheelMat = new THREE.MeshBasicMaterial({ color: 0x101419 });
+  // Light interior albedos so the cabin reads as grey, not black, in the
+  // headset's bright outdoor exposure.
+  const shellMat = new THREE.MeshBasicMaterial({ color: 0x5a6468 });
+  const trimMat = new THREE.MeshBasicMaterial({ color: 0x6c767a });
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0x394347 });
+  const headlinerMat = new THREE.MeshBasicMaterial({ color: 0xa9aca6 });
+  const hoodMat = new THREE.MeshBasicMaterial({ color: 0x77858c });
+  const wheelMat = new THREE.MeshBasicMaterial({ color: 0x495256 });
 
-  const hood = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.07, 1.15), bodyMat);
-  hood.position.set(0, 0.72, -1.5);
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.2, 0.42), dashMat);
-  dash.position.set(0, 0.94, -0.68);
-  const cowl = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.05, 0.16), trimMat);
-  cowl.position.set(0, 1.05, -0.66);
+  const dashboard = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.2, 0.62), trimMat);
+  dashboard.position.set(0, 0.8, -0.76);
 
-  cockpitWheel.position.set(0, 1.05, -0.56);
-  cockpitWheel.rotation.x = -0.35;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.026, 8, 28), wheelMat);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 12), trimMat);
-  hub.rotation.x = Math.PI / 2;
-  cockpitWheel.add(rim, hub);
-  for (let i = 0; i < 3; i += 1) {
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.17, 0.02), trimMat);
-    spoke.position.y = -0.085;
-    const g = new THREE.Group();
-    g.rotation.z = (i * Math.PI * 2) / 3;
-    g.add(spoke);
-    cockpitWheel.add(g);
+  const dashTrim = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.014, 0.032), trimMat);
+  dashTrim.position.set(0, 0.907, -0.47);
+
+  const cowl = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.085, 0.26), shellMat);
+  cowl.position.set(0, 0.93, -1.02);
+
+  const tunnel = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 1.0), shellMat);
+  tunnel.position.set(0, 0.4, -0.48);
+
+  // Instrument binnacle in front of the driver.
+  const binnacle = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.11, 0.18), dashMat);
+  binnacle.position.set(-0.34, 0.94, -0.87);
+  binnacle.rotation.x = -0.28;
+
+  // Driver seating: a standard driver position slightly behind the wheel.
+  const driverSeat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), shellMat);
+  driverSeat.position.set(-0.34, 0.4, 0.2);
+  cockpit.add(driverSeat);
+
+  // A-pillars and a slim roof edge keep the cab readable without swallowing
+  // the periphery of the view.
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.78, 0.14), shellMat);
+    pillar.position.set(side * 0.74, 1.3, -1.02);
+    pillar.rotation.x = -0.22;
+    cockpit.add(pillar);
+
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.95), shellMat);
+    sill.position.set(side * 0.86, 0.93, -0.1);
+    cockpit.add(sill);
   }
 
-  // Speed display on the dash.
+  const header = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.085, 0.12), headlinerMat);
+  header.position.set(0, 1.63, -1.04);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.05, 0.95), headlinerMat);
+  roof.position.set(0, 1.68, -0.58);
+
+  const bonnet = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.09, 1.25), hoodMat);
+  bonnet.position.set(0, 0.795, -1.86);
+  bonnet.rotation.x = 0.026;
+
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.22, 0.2), hoodMat);
+  nose.position.set(0, 0.7, -2.47);
+
+  // Steering wheel, aligned with the driver's seat.
+  cockpitWheel.position.set(WHEEL_CENTER.x, WHEEL_CENTER.y, WHEEL_CENTER.z);
+  cockpitWheel.rotation.x = WHEEL_TILT;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.017, 6, 28), wheelMat);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 10), trimMat);
+  hub.rotation.x = Math.PI / 2;
+  cockpitWheel.add(rim, hub);
+  for (const angle of [0, Math.PI, -Math.PI / 2]) {
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.148, 0.015), wheelMat);
+    spoke.position.set(Math.cos(angle + Math.PI / 2) * 0.086, Math.sin(angle + Math.PI / 2) * 0.086, 0);
+    spoke.rotation.z = angle;
+    cockpitWheel.add(spoke);
+  }
+
+  // A red 12 o'clock marker and gold grip marks make the wheel rotation and
+  // the grab points readable in VR.
+  const markMat = new THREE.MeshBasicMaterial({ color: 0xe0463c });
+  const gripMat = new THREE.MeshBasicMaterial({ color: 0xd9a92b });
+  const topMark = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.02), markMat);
+  topMark.position.set(0, 0.168, 0);
+  cockpitWheel.add(topMark);
+  for (const side of [-1, 1]) {
+    const gripMark = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.02), gripMat);
+    gripMark.position.set(side * 0.168, 0, 0);
+    cockpitWheel.add(gripMark);
+  }
+
+  // Speed display, set into the binnacle directly ahead of the driver.
   const canvas = document.createElement('canvas');
   canvas.width = 512; canvas.height = 128;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.34, 0.085),
+    new THREE.PlaneGeometry(0.26, 0.065),
     new THREE.MeshBasicMaterial({ map: tex, transparent: false })
   );
-  screen.position.set(0.3, 1.13, -0.72);
-  screen.rotation.x = -0.5;
-  cockpit.add(hood, dash, cowl, cockpitWheel, screen);
-  cockpit.userData = { canvas, tex, screen };
+  screen.position.set(-0.34, 0.955, -0.775);
+  screen.rotation.x = -0.28;
+
+  vr.ghosts.left = createGhostHand();
+  vr.ghosts.right = createGhostHand();
+  cockpit.add(
+    dashboard, dashTrim, cowl, tunnel, binnacle,
+    header, roof, bonnet, nose, cockpitWheel, screen,
+    vr.ghosts.left, vr.ghosts.right
+  );
+  cockpit.userData = { canvas, tex, screen, wheelMat };
 }
 makeCockpit();
 
@@ -665,26 +1057,126 @@ function resetCar() {
   snapChaseCamera();
 }
 
-function readXRInput() {
+const EMPTY_CONTROLLER = {
+  connected: false,
+  squeeze: 0,
+  trigger: 0,
+  primary: false,
+  secondary: false,
+  stickX: 0,
+  stickY: 0,
+};
+
+function readControllers(inputSources) {
+  const result = { left: EMPTY_CONTROLLER, right: EMPTY_CONTROLLER };
+  for (const source of inputSources ?? []) {
+    const pad = source.gamepad;
+    const side = source.handedness;
+    if (!pad || (side !== 'left' && side !== 'right')) continue;
+    const buttons = pad.buttons ?? [];
+    const axes = pad.axes ?? [];
+    result[side] = {
+      connected: true,
+      // xr-standard: 0 trigger, 1 squeeze, 2 thumbstick click,
+      // 3 thumbstick touch, 4 A/X, 5 B/Y.
+      squeeze: buttons[1]?.value ?? 0,
+      trigger: buttons[0]?.value ?? 0,
+      primary: Boolean(buttons[4]?.pressed),
+      secondary: Boolean(buttons[5]?.pressed),
+      stickX: axes[2] ?? 0,
+      stickY: axes[3] ?? 0,
+    };
+  }
+  return result;
+}
+
+const handScratch = new THREE.Vector3();
+
+/** Controller grip positions in cockpit space, so they line up with the wheel. */
+function handPositions() {
+  const hands = {};
+  for (const grip of vr.grips) {
+    const side = grip.userData.handedness;
+    if (!side || !grip.visible) continue;
+    grip.getWorldPosition(handScratch);
+    cockpit.worldToLocal(handScratch);
+    hands[side] = { x: handScratch.x, y: handScratch.y, z: handScratch.z };
+  }
+  return hands;
+}
+
+/**
+ * Anchor the cabin to where the player really sits: the head ends up at the
+ * driver's eye point facing the road, and from then on leaning and looking
+ * move the head inside a fixed cabin (real parallax).
+ */
+function recenterSeat() {
+  const space = renderer.xr.getReferenceSpace?.();
+  if (!space?.getOffsetReferenceSpace || typeof XRRigidTransform === 'undefined') return false;
+  const xrCamera = renderer.xr.getCamera();
+  const head = xrCamera.getWorldPosition(new THREE.Vector3());
+  const forward = xrCamera.getWorldDirection(new THREE.Vector3());
+  const yaw = Math.atan2(-forward.x, -forward.z);
+  const eye = EYE.clone().applyAxisAngle(UP, yaw);
+  const half = yaw / 2;
+  const transform = new XRRigidTransform(
+    { x: head.x - eye.x, y: head.y - EYE.y, z: head.z - eye.z },
+    { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
+  );
+  renderer.xr.setReferenceSpace(space.getOffsetReferenceSpace(transform));
+  vr.seated = true;
+  return true;
+}
+
+function updateVrDriving(dt) {
   const session = renderer.xr.getSession?.();
   if (!session) return null;
-  let steer = 0; let throttle = 0; let brake = 0;
-  for (const source of session.inputSources) {
-    const gp = source.gamepad;
-    if (!gp) continue;
-    const ax = gp.axes.length >= 4 ? gp.axes[2] : (gp.axes[0] ?? 0);
-    const ay = gp.axes.length >= 4 ? gp.axes[3] : (gp.axes[1] ?? 0);
-    const trigger = gp.buttons?.[0]?.value ?? 0;
-    if (source.handedness === 'left') {
-      if (Math.abs(ax) > 0.12) steer += -ax;
-      brake = Math.max(brake, trigger);
-    } else if (source.handedness === 'right') {
-      throttle = Math.max(throttle, trigger);
-      if (ay < -0.15) throttle = Math.max(throttle, -ay);
-      if (ay > 0.15) brake = Math.max(brake, ay);
+
+  vr.presentingFrames += 1;
+  if (!vr.seated && vr.presentingFrames > 24) {
+    if (!recenterSeat()) vr.seated = true;
+  }
+
+  const controllers = readControllers(session.inputSources);
+  vr.lastControllers = controllers;
+
+  // Y / left secondary re-seats the player if they moved after calibrating.
+  if (controllers.left.secondary && !vr.previousSecondary) recenterSeat();
+  vr.previousSecondary = controllers.left.secondary;
+
+  const hands = vr.seated ? handPositions() : {};
+  vr.hands = hands;
+
+  // The wheel is the primary control. A thumbstick remains as an accessibility
+  // fallback only while no hand is holding the wheel.
+  const stick = Math.abs(controllers.right.stickX) > 0.12
+    ? -controllers.right.stickX
+    : (Math.abs(controllers.left.stickX) > 0.12 ? -controllers.left.stickX : 0);
+  const grips = { left: controllers.left.squeeze, right: controllers.right.squeeze };
+  const frame = steeringWheel.update(dt, hands, car.speed, stick, grips);
+  vr.frame = frame;
+
+  for (const side of ['left', 'right']) {
+    const hand = vr.ghosts[side];
+    if (!hand) continue;
+    const ghost = frame.ghost[side];
+    hand.visible = vr.seated && Boolean(ghost);
+    setGhostGrip(hand, grips[side]);
+    if (ghost) {
+      hand.position.set(ghost.x, ghost.y, ghost.z);
+      hand.rotation.set(WHEEL_TILT, 0, steeringWheel.hands[side].lastTheta);
     }
   }
-  return { steer: THREE.MathUtils.clamp(steer, -1, 1), throttle, brake };
+
+  // Pedals: right trigger gas, left trigger brake. Braking cuts throttle so
+  // pressing both triggers can never fight itself.
+  let throttle = controllers.right.trigger;
+  let brake = controllers.left.trigger;
+  if (brake > 0.12) throttle = 0;
+  if (throttle < 0.05) throttle = 0;
+  if (brake < 0.05) brake = 0;
+
+  return { ...frame, throttle, brake };
 }
 
 function readGamepad() {
@@ -700,12 +1192,12 @@ function readGamepad() {
   return null;
 }
 
-function gatherInput() {
+function gatherInput(dt = 1 / 60) {
   if (renderer.xr.isPresenting) {
-    const xr = readXRInput();
-    input.steer = xr?.steer ?? 0;
-    input.throttle = xr?.throttle ?? 0;
-    input.brake = xr?.brake ?? 0;
+    const frame = updateVrDriving(dt);
+    input.steer = frame?.steer ?? 0;
+    input.throttle = frame?.throttle ?? 0;
+    input.brake = frame?.brake ?? 0;
     input.handbrake = false;
     return;
   }
@@ -726,6 +1218,31 @@ function gatherInput() {
   input.handbrake = keys.has('Space');
 }
 
+function resolveTreeCollisions() {
+  if (!state.trees) return;
+  const minDist = 1.2;
+  // Two passes so a push out of one trunk does not land the car inside the next.
+  for (let pass = 0; pass < 2; pass += 1) {
+    let hit = false;
+    for (const tree of state.trees.near(car.x, car.z, minDist)) {
+      let dx = car.x - tree.x;
+      let dz = car.z - tree.z;
+      let distance = Math.hypot(dx, dz);
+      if (distance >= minDist) continue;
+      hit = true;
+      if (distance < 0.001) {
+        dx = -Math.sin(car.yaw);
+        dz = -Math.cos(car.yaw);
+        distance = 1;
+      }
+      car.x = tree.x + (dx / distance) * minDist;
+      car.z = tree.z + (dz / distance) * minDist;
+      car.speed *= 0.7;
+    }
+    if (!hit) break;
+  }
+}
+
 function updateCar(dt) {
   const speedAbs = Math.abs(car.speed);
   const steerLimit = CAR.maxSteer / (1 + speedAbs * 0.055);
@@ -743,6 +1260,14 @@ function updateCar(dt) {
   }
   acceleration -= car.speed * CAR.roll;
   acceleration -= car.speed * speedAbs * CAR.drag;
+
+  // Hills: add gravity/slope assistance so the car doesn't lose momentum.
+  const fwdX = -Math.sin(car.yaw);
+  const fwdZ = -Math.cos(car.yaw);
+  const slope = state.height ? (state.height.at(car.x + fwdX * 1.35, car.z + fwdZ * 1.35) - state.height.at(car.x - fwdX * 1.35, car.z - fwdZ * 1.35)) / 2.7 : 0;
+  const gravity = -Math.sin(Math.atan(slope)) * 9.8;
+  acceleration += gravity * 0.85;
+
   if (input.handbrake) acceleration -= Math.sign(car.speed) * 16;
 
   car.speed += acceleration * dt;
@@ -755,21 +1280,26 @@ function updateCar(dt) {
 
   const fx = -Math.sin(car.yaw);
   const fz = -Math.cos(car.yaw);
-  const nextX = car.x + fx * car.speed * dt;
-  const nextZ = car.z + fz * car.speed * dt;
+  car.x += fx * car.speed * dt;
+  car.z += fz * car.speed * dt;
 
-  if (!state.solid.at(nextX, nextZ)) {
-    car.x = nextX;
-    car.z = nextZ;
-  } else if (!state.solid.at(nextX, car.z)) {
-    car.x = nextX;
-    car.speed *= 0.55;
-  } else if (!state.solid.at(car.x, nextZ)) {
-    car.z = nextZ;
-    car.speed *= 0.55;
-  } else {
+  // Soft collision against buildings: push the car out of the footprint
+  // instead of hard-stopping, so a car climbing a hill is nudged past geometry
+  // rather than wedged against it (same push-out the sand table uses).
+  if (state.boxIndex) {
+    const correction = state.boxIndex.resolve(car.x, car.z, CAR.radius);
+    if (correction) {
+      car.x += correction.x;
+      car.z += correction.z;
+      car.speed *= 0.4;
+    }
+  } else if (state.solid.at(car.x, car.z)) {
+    // No box index: fall back to reversing out of solid geometry.
     car.speed *= -0.12;
   }
+
+  // Trees are soft: nudge the car around the trunk instead of stopping it.
+  resolveTreeCollisions();
 
   car.y = state.height ? state.height.at(car.x, car.z) : 0;
 
@@ -785,6 +1315,14 @@ function updateCar(dt) {
   const pitch = Math.atan2(hb - hf, halfL * 2);
   const roll = Math.atan2(hl - hr, halfW * 2);
 
+  // Hills scrub a little speed but never stop the car dead.
+  const slopeVal = (hf - hb) / (halfL * 2);
+  if (slopeVal * car.speed > 0 && Math.abs(car.speed) > 0.1) {
+    const before = car.speed;
+    car.speed -= Math.sign(car.speed) * Math.min(2.5, Math.abs(slopeVal) * 4.5) * dt;
+    if ((before > 0 && car.speed < 0) || (before < 0 && car.speed > 0)) car.speed = 0;
+  }
+
   carRoot.position.set(car.x, car.y, car.z);
   carRoot.rotation.set(pitch, car.yaw, roll);
 
@@ -794,7 +1332,16 @@ function updateCar(dt) {
 
   speedVal.textContent = String(Math.round(Math.abs(car.speed) * 3.6));
   gearVal.textContent = car.speed < -0.2 ? 'R' : 'D';
-  cockpitWheel.rotation.z = car.steer * 2.2;
+
+  if (renderer.xr.isPresenting && vr.frame) {
+    // The wheel is driven directly by the hands, not by the smoothed car angle.
+    cockpitWheel.rotation.z = vr.frame.wheelAngle;
+    const heldBoth = vr.frame.held.left && vr.frame.held.right;
+    cockpit.userData.wheelMat.color.setHex(heldBoth ? 0x2f9d62 : 0x495256);
+  } else {
+    cockpitWheel.rotation.z = car.steer * 2.2;
+    cockpit.userData.wheelMat.color.setHex(0x495256);
+  }
   drawSpeedScreen();
 }
 
@@ -803,6 +1350,12 @@ function updateCar(dt) {
 // ---------------------------------------------------------------------------
 const chasePos = new THREE.Vector3();
 const chaseLook = new THREE.Vector3();
+
+/** Keep the cabin at the origin and move the world around it while seated. */
+function syncWorld() {
+  world.rotation.y = -car.yaw;
+  world.position.set(-car.x, -car.y, -car.z).applyAxisAngle(UP, -car.yaw);
+}
 
 function desiredChase(outPos, outLook) {
   const fx = -Math.sin(car.yaw);
@@ -886,7 +1439,7 @@ async function loadModel() {
   state.size = Math.max(sizeV.x, sizeV.z);
 
   model.position.set(-center.x, 0, -center.z);
-  scene.add(model);
+  world.add(model);
   model.updateMatrixWorld(true);
 
   state.base = model.getObjectByName('base');
@@ -904,7 +1457,10 @@ async function loadModel() {
   state.height = buildHeightField(state.base, state.bounds, 20);
 
   setStatus('Mapping buildings…', 'Building a collision grid from roofs and water');
-  state.solid = buildSolidGrid([state.roofs, state.water], state.bounds, sidecar?.trees, center, 2);
+  state.solid = buildSolidGrid([state.roofs, state.water], state.bounds, 2);
+  state.trees = new TreeField(sidecar?.trees, center, 8);
+  state.boxes = collectBoxes([state.roofs, state.water], state.bounds, 2);
+  state.boxIndex = new BoxIndex(state.boxes);
 
   // Work out where the address is, from Ìlú's origin.
   const origin = sidecar?.origin ?? { lat: 41.65427, lon: -88.41128 };
@@ -922,7 +1478,7 @@ async function loadModel() {
   resetCar();
 
   setMode('orbit');
-  statusEl.style.display = 'none';
+  statusEl.style.display = "none";
 
   const mode = new URLSearchParams(location.search).get('mode');
   if (mode === 'drive') setMode('drive');
@@ -996,6 +1552,23 @@ async function setupXR() {
   ].join(';');
   host.appendChild(button);
 
+  // Controller grips are the hands. Their world positions are measured in the
+  // tilted wheel plane for the grab-and-rotate steering.
+  const modelFactory = new XRControllerModelFactory();
+  for (let index = 0; index < 2; index += 1) {
+    const grip = renderer.xr.getControllerGrip(index);
+    grip.add(modelFactory.createControllerModel(grip));
+    grip.addEventListener('connected', (event) => {
+      grip.userData.handedness = event.data.handedness;
+      grip.visible = true;
+    });
+    grip.addEventListener('disconnected', () => {
+      grip.userData.handedness = null;
+    });
+    scene.add(grip);
+    vr.grips.push(grip);
+  }
+
   renderer.xr.addEventListener('sessionstart', () => {
     controls.enabled = false;
     if (state.mode !== 'drive') setMode('drive');
@@ -1003,14 +1576,29 @@ async function setupXR() {
     cockpit.visible = true;
     camera.position.set(0, 0, 0);
     camera.up.set(0, 1, 0);
-    rig.position.set(car.x, car.y, car.z);
-    rig.rotation.set(0, car.yaw, 0);
+    rig.position.set(0, 0, 0);
+    rig.rotation.set(0, 0, 0);
+    world.position.set(0, 0, 0);
+    world.rotation.set(0, 0, 0);
+    steeringWheel.reset();
+    vr.seated = false;
+    vr.presentingFrames = 0;
+    vr.frame = null;
+    vr.hands = {};
+    syncWorld();
   });
   renderer.xr.addEventListener('sessionend', () => {
     cockpit.visible = false;
     carVisual.visible = true;
     rig.position.set(0, 0, 0);
     rig.rotation.set(0, 0, 0);
+    world.position.set(0, 0, 0);
+    world.rotation.set(0, 0, 0);
+    steeringWheel.reset();
+    vr.seated = false;
+    vr.presentingFrames = 0;
+    vr.frame = null;
+    vr.hands = {};
     if (state.mode === 'drive') {
       controls.enabled = false;
       snapChaseCamera();
@@ -1033,15 +1621,18 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
 
   if (state.mode === 'drive') {
-    gatherInput();
+    gatherInput(dt);
     updateCar(dt);
     if (renderer.xr.isPresenting) {
-      rig.position.set(car.x, car.y, car.z);
-      rig.rotation.set(0, car.yaw, 0);
+      syncWorld();
     } else {
+      world.position.set(0, 0, 0);
+      world.rotation.set(0, 0, 0);
       updateChaseCamera(dt);
     }
   } else {
+    world.position.set(0, 0, 0);
+    world.rotation.set(0, 0, 0);
     controls.update();
   }
 
@@ -1073,7 +1664,7 @@ document.getElementById('btnPin').onclick = () => {
 
 // Small debug handle, useful for automated checks and future tuning.
 window.__familiar = {
-  car, input, state,
+  car, input, state, vr, steeringWheel, world,
   xrSources() {
     const session = renderer.xr.getSession?.();
     if (!session) return [];
@@ -1083,6 +1674,35 @@ window.__familiar = {
       buttons: source.gamepad ? Array.from(source.gamepad.buttons).map((b) => b.value) : [],
     }));
   },
+  xrInfo() {
+    return {
+      presenting: renderer.xr.isPresenting,
+      seated: vr.seated,
+      held: vr.frame?.held ?? { left: false, right: false },
+      wheelAngle: vr.frame?.wheelAngle ?? 0,
+      steer: vr.frame?.steer ?? 0,
+      throttle: input.throttle,
+      brake: input.brake,
+      speed: car.speed,
+      hands: vr.hands,
+      car: { x: car.x, y: car.y, z: car.z, yaw: car.yaw },
+    };
+  },
+  heightAt(x, z) { return state.height ? state.height.at(x, z) : 0; },
+  solidAt(x, z) { return Boolean(state.solid?.at(x, z)); },
+  treeCountNear(x, z, radius = 2) {
+    return state.trees ? state.trees.near(x, z, radius).length : 0;
+  },
+  teleport(x, z, yaw = car.yaw) {
+    car.x = x;
+    car.z = z;
+    car.yaw = yaw;
+    car.speed = 0;
+    car.steer = 0;
+    car.y = state.height ? state.height.at(x, z) : 0;
+    if (!renderer.xr.isPresenting) snapChaseCamera();
+  },
+  resetCar,
 };
 
 // ---------------------------------------------------------------------------
