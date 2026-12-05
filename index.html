@@ -1270,6 +1270,7 @@ function updateCar(dt) {
 
   if (input.handbrake) acceleration -= Math.sign(car.speed) * 16;
 
+
   car.speed += acceleration * dt;
   car.speed = THREE.MathUtils.clamp(car.speed, -CAR.reverseTop, CAR.topSpeed);
   if (Math.abs(car.speed) < 0.08 && input.throttle === 0 && input.brake === 0) car.speed = 0;
