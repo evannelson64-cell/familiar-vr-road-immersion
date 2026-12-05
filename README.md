@@ -1,0 +1,188 @@
+# Familiar VR Road Immersion
+
+A browser-based 3D sample of a neighborhood in **Yorkville, Illinois**, built with
+[Ìlú](https://github.com/productreelabs/ilu) from OpenStreetMap and open satellite
+data. The public build omits the exact street address and the Esri comparison
+image; the map itself is centered on the same neighborhood.
+
+Version **v0.2.0** adds a drive mode and an immersive Meta Quest cockpit on top of
+the original viewer, and expands the map from 800 m × 800 m to **1600 m × 1600 m**
+(4× the area).
+
+## Open the preview
+
+```bash
+./serve.sh
+```
+
+Then open **<http://localhost:8000/>**. The viewer needs a local server (not a
+`file://` URL) because it fetches the model at runtime. To let a headset on your
+LAN reach it, run `HOST=0.0.0.0 ./serve.sh` and use your computer's LAN address.
+
+## What you can do
+
+### Desktop
+
+- **Orbit** — drag to rotate, right-drag to pan, scroll to zoom.
+- **Overview** — three-quarter aerial view of the whole sample.
+- **Top-down** — plan view for checking the road and building layout.
+- **Street level** — stands on Tuma Road beside the house.
+- **Drive** — gets into a car parked on Tuma Road, facing north.
+
+An orange pin marks the house on Tuma Road.
+
+### Driving controls
+
+| Key | Action |
+| --- | --- |
+| `W` / `↑` | Accelerate |
+| `S` / `↓` | Brake, then reverse at a standstill |
+| `A` / `D` / `←` / `→` | Steer left / right |
+| `Space` | Handbrake |
+| `R` | Reset the car to the spawn point |
+| `C` | Toggle chase / hood camera |
+| `Esc` | Exit drive mode |
+
+The car follows the terrain, pitches and rolls over hills, and collides with
+buildings, water, and tree trunks. The chase camera pulls in automatically when a
+building or tree would block the view.
+
+A standard gamepad also works: left stick steers, right trigger accelerates, left
+trigger brakes.
+
+### Meta Quest / WebXR
+
+With a headset connected over HTTPS or `localhost`, an **Enter VR** button appears
+in the lower-right corner. Entering VR starts drive mode automatically and swaps
+the external car for a cockpit view with a hood, dashboard, steering wheel, and a
+live speed display on the dash.
+
+| Quest control | Action |
+| --- | --- |
+| Left thumbstick ← / → | Steer |
+| Right trigger | Accelerate |
+| Left trigger | Brake / reverse |
+| Right thumbstick ↑ / ↓ | Accelerate / brake (alternative) |
+
+The cockpit is built inside the viewer, so there is no second page to load. On a
+Quest, open the GitHub Pages URL in the Meta Quest Browser. VR requires a secure
+context (`https://` or `localhost`); plain `http://` on a LAN address will show a
+desktop-only warning instead of the VR button.
+
+## What was built
+
+| File | What it is |
+| --- | --- |
+| `yorkville_sample.glb` | The model: 31 MB, glTF 2.0 binary |
+| `yorkville_sample.json` | Sidecar: origin, road names, 7,865 tree positions |
+| `index.html` | Custom three.js viewer: orbit presets, driving, WebXR cockpit |
+| `preview-final.png` | Overview screenshot |
+| `preview-top.png`, `preview-street.png` | Other desktop presets |
+| `preview-drive.png` | Desktop chase-camera driving |
+| `xr-drive.png` | Emulated Quest 2 cockpit while driving |
+| `.nojekyll` | Tells GitHub Pages to serve the files as-is |
+| `build.sh` | Rebuilds the model from source data |
+| `serve.sh` | Starts the local preview server |
+
+The current model contains **542 buildings**, **365 roads**, **7,865 trees**, and
+**397,131 triangles** across 12 meshes.
+
+## Rebuilding
+
+```bash
+./build.sh
+```
+
+Build command that produced this snapshot:
+
+```bash
+.venv/bin/ilu build \
+  --bbox 41.63990,-88.43051,41.65427,-88.41128 \
+  --style plain --real --max-trees 12000 \
+  --json yorkville_sample.json \
+  -o yorkville_sample.glb
+```
+
+`--bbox` is **south,west,north,east**. The box is 1600 m × 1600 m (4× the area
+of the original 800 m sample), centred on the neighborhood.
+
+The script creates `.venv` if needed, installs `ilu==0.1.1`, downloads the same
+OSM/terrain/land-cover/canopy data, and rewrites `yorkville_sample.glb` and
+`.json`. Downloads are cached in `~/.cache/ilu`.
+
+## Hosting on GitHub Pages
+
+The repository is public, so GitHub Pages is available on the free plan. The site
+is served from the `main` branch at the repository root:
+
+<https://evannelson64-cell.github.io/familiar-vr-road-immersion/>
+
+`.nojekyll` is committed so the 31 MB GLB is served without Jekyll processing.
+
+To enable or redeploy Pages from the command line:
+
+```bash
+gh api -X POST repos/evannelson64-cell/familiar-vr-road-immersion/pages \
+  -f 'source[branch]=main' -f 'source[path]=/'
+```
+
+Equivalently, open **Settings → Pages** in the repository, choose **Deploy from a
+branch**, select `main` and `/ (root)`, and save.
+
+For a quick local check on the headset, `HOST=0.0.0.0 ./serve.sh` works on the
+same Wi-Fi, but WebXR will be unavailable because the page is not HTTPS. Use the
+Pages URL on the headset for VR.
+
+## Build notes
+
+The original one-line address build failed because Ìlú's positional `place`
+argument expects an **exact OSM place name**, not a street address; Overpass
+rejected the query after six tries:
+
+```
+ilu: every Overpass server was busy or unreachable after 6 tries (...).
+```
+
+The coordinates for the neighborhood were geocoded separately and passed through
+`--bbox` instead.
+
+## How it compares to reality
+
+The layout is recognizable from satellite imagery:
+
+- the dense curved-street subdivision and pond to the north-west,
+- the large open field in the middle,
+- Tuma Road running north–south through the centre,
+- scattered houses in the woods east of Tuma Road,
+- the Fox River along the south and north-east edges.
+
+Building footprints and roads come straight from OpenStreetMap, so their placement
+is as good as OSM's data. The weakest part is vegetation: all trees are
+conifer-shaped, so the result reads more "pine forest" than "Yorkville". Illinois
+is mostly deciduous.
+
+## About the baked look
+
+Ìlú's `--real` bake is **per-vertex sun + sky shading**, plus a soft contact shadow
+at the foot of each building. It does **not** cast ray-traced sun shadows, so there
+are no long tree/building shadows on the ground. The result is clean and readable,
+with shaded roof planes and a softly graded terrain, but flatter than the
+"baked sunlight and soft shadow" description suggests. It looks like a tidy
+architectural massing model, not a cardboard box.
+
+If you want real cast shadows later, rebuild with `--no-bake` and use a viewer with
+a shadow-casting directional light (the GLB then uses lit materials instead of
+`KHR_materials_unlit`).
+
+## Repo notes
+
+The public build omits the exact street address and the Esri satellite comparison
+image. The model still contains the same neighborhood geometry; keep the credits
+below with it if you redistribute or rebuild the scene.
+
+## Credits
+
+- Map data © OpenStreetMap contributors, ODbL.
+- Elevation: Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus DS 2014–2018.
+- Land cover: ESA WorldCover 2021 (CC BY 4.0), contains modified Copernicus Sentinel data.
+- Tree heights: Meta Data for Good, Global Canopy Height Map v2 (DINOv3), CC BY 4.0.
