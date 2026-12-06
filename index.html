@@ -609,7 +609,7 @@ class BoxIndex {
     for (const id of bucket) {
       const box = this.boxes[id];
       const nearestX = Math.max(box.minX, Math.min(x, box.maxX));
-      const nearestZ = Math.max(box.minZ, Math.min(x, box.maxZ));
+      const nearestZ = Math.max(box.minZ, Math.min(z, box.maxZ));
       const dx = x - nearestX;
       const dz = z - nearestZ;
       const distance = Math.hypot(dx, dz);
