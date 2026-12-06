@@ -602,11 +602,19 @@ class BoxIndex {
 
   /** Push a car-shaped circle out of the nearest building boxes. Returns a correction. */
   resolve(x, z, radius) {
-    const key = `${Math.floor(x / this.cell)}:${Math.floor(z / this.cell)}`;
-    const bucket = this.cells.get(key);
-    if (!bucket) return null;
+    // A building near a cell border can overlap the car from the neighbouring
+    // cell, so gather candidates from the 3x3 block around the car.
+    const cx = Math.floor(x / this.cell);
+    const cz = Math.floor(z / this.cell);
+    const ids = new Set();
+    for (let i = -1; i <= 1; i += 1) {
+      for (let j = -1; j <= 1; j += 1) {
+        const bucket = this.cells.get(`${cx + i}:${cz + j}`);
+        if (bucket) for (const id of bucket) ids.add(id);
+      }
+    }
     let correction = null;
-    for (const id of bucket) {
+    for (const id of ids) {
       const box = this.boxes[id];
       const nearestX = Math.max(box.minX, Math.min(x, box.maxX));
       const nearestZ = Math.max(box.minZ, Math.min(z, box.maxZ));
@@ -1293,12 +1301,17 @@ function updateCar(dt) {
   // instead of hard-stopping, so a car climbing a hill is nudged past geometry
   // rather than wedged against it (same push-out the sand table uses).
   if (state.boxIndex) {
-    const correction = state.boxIndex.resolve(car.x, car.z, CAR.radius);
-    if (correction) {
+    // Several passes, so a car pushed out of one wall is not left overlapping
+    // the next one (a corner would otherwise wedge it).
+    let hit = false;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const correction = state.boxIndex.resolve(car.x, car.z, CAR.radius);
+      if (!correction) break;
+      hit = true;
       car.x += correction.x;
       car.z += correction.z;
-      car.speed *= 0.4;
     }
+    if (hit) car.speed *= 0.4;
   } else if (state.solid.at(car.x, car.z)) {
     // No box index: fall back to reversing out of solid geometry.
     car.speed *= -0.12;
