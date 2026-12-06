@@ -553,8 +553,10 @@ class TreeField {
  * resolution. The sand table resolves a car-shaped circle out of these boxes
  * instead of hard-stopping, so hills and groves cannot wedge it in place.
  */
+const MAX_BOX_SIZE = 40; // metres
 function collectBoxes(meshes, bounds, step = 2) {
   const boxes = [];
+  const rejected = [];
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
@@ -570,8 +572,12 @@ function collectBoxes(meshes, bounds, step = 2) {
       const maxX = Math.max(a.x, b.x, c.x);
       const minZ = Math.min(a.z, b.z, c.z);
       const maxZ = Math.max(a.z, b.z, c.z);
-      const areaCells = ((maxX - minX) / step + 1) * ((maxZ - minZ) / step + 1);
-      if (areaCells > 20000) continue; // degenerate giant triangle
+      // A triangle's bounding box is only a good proxy for small triangles; long
+      // wall/roof triangles turn into huge invisible walls, so reject them.
+      if (maxX - minX > MAX_BOX_SIZE || maxZ - minZ > MAX_BOX_SIZE) {
+        rejected.push({ w: +(maxX - minX).toFixed(1), d: +(maxZ - minZ).toFixed(1), x: +minX.toFixed(1), z: +minZ.toFixed(1) });
+        continue;
+      }
       boxes.push({
         minX: minX - step,
         maxX: maxX + step,
@@ -580,6 +586,7 @@ function collectBoxes(meshes, bounds, step = 2) {
       });
     }
   }
+  if (rejected.length) console.info(`collectBoxes: rejected ${rejected.length} boxes wider than ${MAX_BOX_SIZE} m`, rejected.slice(0, 20));
   return boxes;
 }
 
@@ -1311,7 +1318,9 @@ function updateCar(dt) {
       car.x += correction.x;
       car.z += correction.z;
     }
-    if (hit) car.speed *= 0.4;
+    // Lose speed once per impact, not every frame the car stays in contact.
+    if (hit && !car.touchingBox) car.speed *= 0.4;
+    car.touchingBox = hit;
   } else if (state.solid.at(car.x, car.z)) {
     // No box index: fall back to reversing out of solid geometry.
     car.speed *= -0.12;
