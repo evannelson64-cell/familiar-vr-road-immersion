@@ -750,9 +750,10 @@ const CAR = {
   maxSteer: 0.62,
   steerRate: 3.6,
   accel: 9.0,
+  roll: 0.1,
   brake: 13,
   reverse: 3.8,
-  roll: 0.55,
+  roll: 0.1,
   drag: 0.0014,
   topSpeed: 26,
   reverseTop: 8,
@@ -1273,6 +1274,10 @@ function updateCar(dt) {
 
   car.speed += acceleration * dt;
   car.speed = THREE.MathUtils.clamp(car.speed, -CAR.reverseTop, CAR.topSpeed);
+  car._lastAccel = acceleration;
+  car._lastDt = dt;
+  car._lastThrottle = input.throttle;
+  car._lastSpeed = car.speed;
   if (Math.abs(car.speed) < 0.08 && input.throttle === 0 && input.brake === 0) car.speed = 0;
 
   if (speedAbs > 0.05) car.yaw += (car.speed / CAR.wheelbase) * Math.tan(car.steer) * dt;
