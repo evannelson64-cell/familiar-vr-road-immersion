@@ -82,16 +82,24 @@ on a LAN address will show a desktop-only warning instead of the VR button.
 > https://evannelson64-cell.github.io/familiar-vr-road-immersion/?bridge=wss://your-tunnel-host
 > ```
 >
-> For example, this exposes the local bridge through a public HTTPS/WSS tunnel
-> without an account:
+> The recommended tunnel is a Cloudflare quick tunnel, which needs no account and
+> terminates TLS itself:
 >
 > ```bash
-> ssh -R 80:127.0.0.1:8765 nokey@localhost.run
+> cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --protocol http2
 > ```
 >
-> Then open the GitHub Pages URL with `?bridge=wss://<the-host-it-prints>`. The
-> query parameter accepts `wss://`, `https://`, or a bare hostname; it is handy
-> for any tunnel or reverse proxy that terminates TLS in front of the bridge.
+> It prints a URL like `https://random-words.trycloudflare.com`; use the same host
+> with the `wss://` scheme:
+>
+> ```text
+> https://evannelson64-cell.github.io/familiar-vr-road-immersion/?bridge=wss://random-words.trycloudflare.com
+> ```
+>
+> The query parameter accepts `wss://`, `https://`, or a bare hostname, so it also
+> works with any other reverse proxy that terminates TLS in front of the bridge.
+> Note that free quick tunnels get a new hostname each time cloudflared restarts,
+> so the URL has to be regenerated when the tunnel is recreated.
 
 ## What was built
 
