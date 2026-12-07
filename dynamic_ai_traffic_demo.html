@@ -1,102 +1,183 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <title>Familiar VR - Traffic Playground</title>
-  <style>
-    body { margin: 0; background: #0d1117; color: #eef3f8; font-family: sans-serif; overflow: hidden; }
-    #ui { position: fixed; top: 10px; left: 10px; z-index: 10; background: rgba(13,20,30,0.8); padding: 15px; border-radius: 8px; }
-    .status { font-size: 12px; margin-top: 5px; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Familiar VR - Traffic Playground</title>
+<style>
+  body { margin: 0; background: #0d1117; color: #eef3f8; font-family: -apple-system, sans-serif; overflow: hidden; }
+  #ui { position: fixed; top: 12px; left: 12px; z-index: 10; background: rgba(13,20,30,0.85);
+        border: 1px solid rgba(255,255,255,.14); padding: 14px 16px; border-radius: 10px; max-width: 300px; }
+  #ui h1 { margin: 0 0 6px; font-size: 15px; }
+  .status { font-size: 12px; color: #c8d6e5; margin-top: 4px; }
+  .big { color: #4ade80; font-weight: 700; }
+  a { color: #60a5fa; }
+  #help { position: fixed; bottom: 12px; left: 12px; background: rgba(13,20,30,0.85);
+          border: 1px solid rgba(255,255,255,.14); padding: 10px 14px; border-radius: 10px; font-size: 12px; color: #c8d6e5; }
+  kbd { background: rgba(255,255,255,.12); padding: 1px 6px; border-radius: 4px; font-family: monospace; }
+</style>
 </head>
 <body>
-  <div id="ui">
-    <h1>Traffic Playground</h1>
-    <div class="status">WASD to Drive - AI cars spawn near you</div>
-    <div class="status">Active AI Cars: <span id="count">0</span></div>
-    <a href="index.html" style="color:#60a5fa;">Back to Main Map</a>
-  </div>
-  <script type="importmap">
-  {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
-  </script>
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+<div id="ui">
+  <h1>Traffic Playground</h1>
+  <div class="status">Active AI Cars: <span class="big" id="count">0</span> / 20</div>
+  <div class="status">Speed: <span id="spd">0</span> km/h</div>
+  <div class="status"><a href="index.html">&larr; Back to Main Map</a></div>
+</div>
+<div id="help"><kbd>W</kbd>/<kbd>S</kbd> drive &nbsp; <kbd>A</kbd>/<kbd>D</kbd> steer &nbsp; <kbd>Space</kbd> brake</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-    // 1. Scene Setup
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xbfd8ea);
-    const camera = new THREE.PerspectiveCamera(55, window.innerWidth/window.innerHeight, 0.1, 1000);
-    camera.position.set(0, 15, 30);
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    document.body.appendChild(renderer.domElement);
-    const controls = new OrbitControls(camera, renderer.domElement);
+const ROADS = [[[-1306.2, 1065.3], [-1223.2, 1032.0], [-1194.6, 984.8], [-1172.6, 958.6], [-1148.1, 937.2], [-1123.5, 909.7]], [[-1223.2, 1032.0], [-1228.6, 1047.3], [-1212.9, 1079.9]], [[-1647.2, 1196.7], [-1642.9, 1232.0]], [[-1749.3, 1204.8], [-1650.8, 1184.5], [-1647.2, 1196.7]], [[-1532.1, 1159.7], [-1571.4, 1165.6], [-1596.3, 1175.7], [-1622.7, 1177.9], [-1650.8, 1184.5]], [[-2178.1, 1254.4], [-2298.9, 1268.5], [-2308.4, 1274.0], [-2300.2, 1327.8]], [[-1870.6333333333334, -129.0], [-1894.1, -70.6], [-1902.1, -56.4], [-1924.0, -30.1], [-1930.6, -10.0], [-1933.8, 11.399999999999999]], [[-1933.8, 11.4], [-1932.4, 34.1], [-1918.6, 70.7], [-1904.8, 83.1], [-1833.9, 119.3], [-1808.5, 134.4], [-1783.6, 153.1], [-1753.3, 191.9], [-1728.3, 248.5], [-1716.4, 295.6], [-1671.0, 744.4], [-1665.6, 765.8]], [[-2369.8, 998.6], [-2262.1, 973.7], [-1854.6, 898.5]], [[-1696.1, -1.6], [-1689.4, 7.4], [-1681.6, 31.799999999999997]], [[-1681.6, 31.8], [-1665.9, 134.2], [-1660.3, 152.6], [-1623.1, 227.4], [-1590.6, 269.7], [-1564.1, 295.2], [-1475.3, 393.2], [-1455.4, 430.6], [-1419.6, 474.0], [-1275.8, 634.0], [-1268.9, 644.3], [-1258.0, 672.2], [-1256.4, 681.9]], [[-1665.6, 765.8], [-1417.8, 902.7], [-1411.6, 910.2]], [[-2456.7, 831.4], [-2432.7, 834.3], [-2385.1, 868.7], [-2315.3, 882.5], [-2298.7, 889.2], [-2284.0, 899.0], [-2272.1, 913.7], [-2266.8, 933.2], [-2262.1, 973.7]], [[-942.7, 649.0], [-911.5, 669.6], [-908.2, 671.4851933701657]], [[-1131.8, 876.3], [-1124.1, 880.7], [-1112.8, 874.5], [-1092.2, 856.3], [-1083.6, 852.3], [-1067.0, 852.3], [-1049.0, 847.8], [-1040.4, 842.9], [-1033.7, 832.3], [-1011.8, 772.7], [-993.2, 758.0], [-982.6, 758.0], [-919.4, 736.2], [-908.2, 738.3725752508361]], [[-2489.0, 1368.5], [-2458.1, 1358.9], [-2371.9, 1340.4], [-2221.2, 1316.4], [-2179.1, 1312.5], [-2008.0, 1305.2], [-1920.3, 1294.2], [-1556.5, 1211.8], [-1454.7, 1184.3], [-1361.8, 1146.5], [-1139.9, 1047.6], [-1059.8, 1011.0], [-1009.8, 985.1], [-943.6, 942.0], [-908.2, 913.0404580152672]], [[-2505.9, 652.5711790393013], [-2472.3, 658.0], [-2418.8, 670.9], [-2395.2, 681.1], [-2289.6, 753.8], [-2263.7, 765.8], [-2235.7, 773.4], [-2215.1, 776.5], [-2181.3, 776.1], [-2096.5, 758.1], [-2082.8, 747.8], [-2073.3, 732.0], [-2059.3, 659.4], [-2053.7, 643.6], [-2044.7, 630.9], [-2027.6, 617.7], [-2017.7, 613.5], [-1937.6, 595.8], [-1928.6, 590.2], [-1918.3, 575.1], [-1894.7, 464.3], [-1889.1, 425.0], [-1887.6, 383.8], [-1901.8, 250.6], [-1909.4, 229.6], [-1920.5, 211.4], [-1908.5, 188.2], [-1880.6, 110.4]], [[-2361.6, -71.1], [-2392.1, 18.400000000000006]], [[-2392.1, 18.4], [-2395.2, 38.3], [-2390.3, 68.3], [-2379.2, 86.4], [-2409.8, 117.3], [-2422.4, 139.2], [-2430.4, 163.9], [-2503.8, 544.9], [-2505.9, 560.4223776223772]], [[-1753.3, 191.9], [-1659.6, 154.7]], [[-1712.8, 326.9], [-1696.6, 326.2], [-1677.3, 320.7], [-1652.3, 306.5], [-1584.3, 275.2]], [[-943.6, 942.0], [-928.3, 947.9], [-908.2, 951.8056872037914]], [[-1691.7, 525.7], [-1677.9, 524.2], [-1666.3, 519.3], [-1654.3, 509.5], [-1575.8, 378.9], [-1564.2, 367.3], [-1525.1, 339.7]], [[-1910.0, 78.4], [-1897.3, 69.4], [-1732.6, -2.5999999999999943]], [[-1732.6, -2.6], [-1709.3, -7.4], [-1701.3, -6.2], [-1696.1, -1.6000000000000005]], [[-1572.9, 961.1], [-1556.0, 957.1], [-1493.6, 934.3], [-1468.6, 930.8], [-1440.1, 923.2], [-1393.3, 900.9], [-1373.2, 885.3], [-1327.8, 842.1], [-1312.2, 816.6], [-1265.4, 715.5]], [[-2501.7, -41.8], [-2505.9, -42.56887871853551]], [[-2146.0, -99.0], [-2160.4859813084113, -129.0]], [[-1984.126234567901, -129.0], [-1999.1, -97.7], [-2006.4, -89.3], [-2017.1, -85.3], [-2028.4, -86.3], [-2075.9, -105.8], [-2097.4, -108.5], [-2138.2, -102.5], [-2169.0, -85.2], [-2210.2, -50.4], [-2233.0, -39.6], [-2258.4, -37.3], [-2280.7, -42.7], [-2427.7, -94.8], [-2446.9, -96.6], [-2465.9, -92.9], [-2482.4, -81.6], [-2492.7, -69.0], [-2497.9, -55.4], [-2505.9, -15.661437908496609]], [[-2379.2, 86.4], [-2354.0, 74.2], [-2329.6, 67.7], [-2308.1, 66.4], [-2282.6, 69.6], [-1962.4, 182.8], [-1939.4, 195.1], [-1920.5, 211.4]], [[-2075.9, 522.8], [-2142.1, 443.2]], [[-2459.8, 322.8], [-2289.1, 357.1]], [[-2439.9, 218.0], [-2354.2, 234.5], [-2339.3, 232.3], [-2282.4, 197.0], [-2236.2, 182.4], [-2222.8, 175.3], [-2209.1, 157.6], [-2189.1, 102.0]], [[-2074.2, 142.9], [-2089.0, 188.2], [-2085.4, 210.9], [-2077.9, 222.1], [-2061.4, 237.2], [-2034.2, 271.1], [-2023.5, 291.1], [-2007.7, 335.0], [-1996.3, 346.4], [-1975.4, 355.8], [-1926.3, 364.2], [-1889.8, 362.0]], [[-2289.1, 357.1], [-2290.2, 375.4], [-2287.2, 395.9], [-2274.1, 424.7], [-2250.3, 448.9], [-2219.6, 461.8], [-2202.4, 464.4], [-2183.1, 462.7], [-2163.0, 456.5], [-2150.0, 449.2], [-2129.1, 429.7], [-2117.1, 411.0], [-2111.7, 390.6], [-2110.0, 370.9], [-2112.4, 351.4], [-2117.1, 336.9], [-2124.4, 324.1], [-2134.9, 309.9], [-2152.8, 296.9], [-2169.7, 289.4], [-2189.2, 284.3], [-2207.8, 283.4], [-2227.1, 287.2], [-2251.6, 299.0], [-2270.6, 317.9], [-2281.6, 333.9], [-2289.1, 357.1]], [[-2503.5, 543.4], [-2434.4, 556.8], [-2421.5, 564.8], [-2412.1, 575.5], [-2406.8, 588.4], [-2405.5, 604.5], [-2418.8, 670.9]], [[-2480.8, 427.5], [-2401.9, 443.6], [-2385.8, 451.1], [-2372.9, 461.4], [-2341.3, 506.9], [-2301.2, 539.8], [-2291.8, 552.8], [-2284.2, 568.8], [-2283.3, 587.5], [-2307.4, 704.8], [-2322.6, 731.5]], [[-2196.9, 777.0], [-2196.0, 756.0], [-2166.1, 600.0], [-2159.9, 582.2], [-2150.1, 568.4], [-2136.3, 557.7], [-2106.8, 545.2], [-2069.9, 517.9], [-2041.3, 488.1], [-2025.7, 477.4], [-2011.5, 472.5], [-1995.4, 473.0], [-1900.8, 492.7]], [[-908.2, 257.83289902280137], [-934.2, 290.1], [-947.2, 302.2], [-966.5, 302.6], [-1008.4, 295.0], [-1040.3, 276.5], [-1064.6, 253.1], [-1083.7, 228.6], [-1087.5, 216.5], [-1089.5, 192.8], [-1087.2, 182.4], [-1075.2, 156.5], [-1072.3, 143.1], [-1071.7, 116.1]], [[-1064.1, 414.9], [-1103.9, 389.1], [-1113.0, 380.7], [-1118.1, 369.6], [-1120.8, 354.3], [-1124.3, 282.2], [-1119.6, 269.6], [-1102.4, 253.4], [-1099.0, 227.1], [-1103.3, 144.5], [-1100.9, 111.6]]];
+const VEHICLES = [{"id": "car_0", "x": -1267.1, "z": 1049.6, "yaw": 1.952, "speed": 8.9}, {"id": "car_1", "x": -1194.4, "z": 1071.9, "yaw": 1.99, "speed": 8.3}, {"id": "car_2", "x": -1250.3, "z": 1107.4, "yaw": -0.009, "speed": 9.1}, {"id": "car_3", "x": -1253.7, "z": 1120.9, "yaw": -0.82, "speed": 8.6}, {"id": "car_4", "x": -1234.0, "z": 1100.8, "yaw": 0.391, "speed": 10.6}, {"id": "car_5", "x": -1261.0, "z": 1130.3, "yaw": -0.029, "speed": 7.1}, {"id": "car_6", "x": -1224.6, "z": 1035.9, "yaw": -0.339, "speed": 10.7}, {"id": "car_7", "x": -1218.9, "z": 1067.4, "yaw": 0.449, "speed": 5.3}, {"id": "car_8", "x": -1218.5, "z": 1125.8, "yaw": 0.612, "speed": 11.8}, {"id": "car_9", "x": -1206.3, "z": 1004.0, "yaw": 2.597, "speed": 9.3}, {"id": "car_10", "x": -1215.7, "z": 1136.2, "yaw": -0.093, "speed": 5.1}, {"id": "car_11", "x": -1216.0, "z": 1155.0, "yaw": 0.201, "speed": 5.4}, {"id": "car_12", "x": -1213.9, "z": 1160.2, "yaw": 1.119, "speed": 6.7}, {"id": "car_13", "x": -1434.4, "z": 1176.1, "yaw": 1.957, "speed": 8.2}, {"id": "car_14", "x": -1184.4, "z": 972.6, "yaw": 2.443, "speed": 10.9}, {"id": "car_15", "x": -1160.1, "z": 947.7, "yaw": 2.289, "speed": 9.5}, {"id": "car_16", "x": -1383.3, "z": 893.1, "yaw": 2.231, "speed": 9.6}, {"id": "car_17", "x": -1417.9, "z": 912.6, "yaw": 2.015, "speed": 6.9}, {"id": "car_18", "x": -1412.8, "z": 908.7, "yaw": 0.691, "speed": 12.0}, {"id": "car_19", "x": -1384.7, "z": 889.9, "yaw": 0.971, "speed": 10.0}];
+const START = { x: -1306.2, z: 1065.3 };
 
-    // 2. Fetch data locally
-    const [roadData, trafficData] = await Promise.all([
-      fetch('yorkville_sample.json').then(r => r.json()),
-      fetch('dynamic_ai_traffic.json').then(r => r.json())
-    ]);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
 
-    const roads = roadData.roads.slice(0, 20);
-    const pool = trafficData.vehicles;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xbfd8ea);
+scene.fog = new THREE.Fog(0xbfd8ea, 250, 700);
 
-    const roadMat = new THREE.LineBasicMaterial({ color: 0x333333 });
-    roads.forEach(r => {
-      const pts = r.points;
-      if (pts && pts.length > 1) {
-        const geo = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], 0.1, p[1])));
-        scene.add(new THREE.Line(geo, roadMat));
-      }
-    });
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 3000);
 
-    // 3. Car Logic
-    const car = { x: -1200, z: 1000, yaw: 0, speed: 0, steer: 0 };
-    const carMesh = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.5, 4.3), new THREE.MeshStandardMaterial({color: 0x2f6f9e}));
-    scene.add(carMesh);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(-200, 400, 200);
+scene.add(sun);
 
-    const keys = new Set();
-    window.addEventListener('keydown', e => keys.add(e.code));
-    window.addEventListener('keyup', e => keys.delete(e.code));
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(5000, 5000),
+  new THREE.MeshStandardMaterial({ color: 0x3a7e59, roughness: 0.95 })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
 
-    // 4. AI Traffic Logic
-    pool.forEach(p => { p.active = false; p.mesh = null; });
+// Roads as flat ribbons (visible from above and from the car)
+for (const pts of ROADS) {
+  if (!pts || pts.length < 2) continue;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const ax = pts[i][0], az = pts[i][1];
+    const bx = pts[i+1][0], bz = pts[i+1][1];
+    const dx = bx - ax, dz = bz - az;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) continue;
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(len, 7),
+      new THREE.MeshStandardMaterial({ color: 0x22262b, roughness: 1 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.rotation.z = -Math.atan2(dz, dx);
+    road.position.set((ax+bx)/2, 0.05, (az+bz)/2);
+    scene.add(road);
+  }
+}
 
-    function update() {
-      // Driver Control
-      if (keys.has('KeyW')) car.speed = 10;
-      else if (keys.has('KeyS')) car.speed = -5;
-      else car.speed *= 0.95;
-      if (keys.has('KeyA')) car.yaw += 0.05;
-      if (keys.has('KeyD')) car.yaw -= 0.05;
+function makeCarMesh(color) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.15 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 4.3), bodyMat);
+  body.position.y = 0.55;
+  const cabin = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 0.5, 1.9),
+    new THREE.MeshStandardMaterial({ color: 0x162733, roughness: 0.3 })
+  );
+  cabin.position.y = 1.05;
+  g.add(body, cabin);
+  return g;
+}
 
-      car.x += Math.sin(car.yaw) * car.speed * 0.016;
-      car.z += Math.cos(car.yaw) * car.speed * 0.016;
-      carMesh.position.set(car.x, 0.5, car.z);
-      carMesh.rotation.y = car.yaw;
-      camera.position.set(car.x, 15, car.z + 20);
-      controls.target.set(car.x, 0, car.z);
+const car = { x: START.x, z: START.z, yaw: 0, speed: 0, steer: 0 };
+const carMesh = makeCarMesh(0x2f6f9e);
+scene.add(carMesh);
 
-      // AI Spawning
-      let active = 0;
-      pool.forEach(p => {
-        const d = Math.hypot(p.x - car.x, p.z - car.z);
-        if (d < 100 && !p.mesh) {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.5, 4.3), new THREE.MeshStandardMaterial({color: 0xff4444}));
-            m.position.set(p.x, 0.5, p.z);
-            scene.add(m);
-            p.mesh = m;
-            active++;
-        } else if (p.mesh && d > 150) {
-            scene.remove(p.mesh);
-            p.mesh = null;
-        } else if (p.mesh) active++;
-      });
-      document.getElementById('count').textContent = active;
+const ai = VEHICLES.map(v => {
+  const mesh = makeCarMesh(0xe0463c);
+  mesh.position.set(v.x, 0, v.z);
+  mesh.rotation.y = v.yaw;
+  mesh.visible = false;
+  scene.add(mesh);
+  return { data: v, mesh, active: false };
+});
+
+const keys = new Set();
+window.addEventListener('keydown', e => { keys.add(e.code); if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.1;
+camera.position.set(car.x - 8, 12, car.z + 18);
+controls.target.set(car.x, 0, car.z);
+
+const SPAWN_R = 150, DESPAWN_R = 230;
+const clock = new THREE.Clock();
+const countEl = document.getElementById('count');
+const spdEl = document.getElementById('spd');
+const tmpTarget = new THREE.Vector3();
+const tmpCam = new THREE.Vector3();
+
+function update(dt) {
+  const accel = 12, drag = 2.2, brakeDecel = 22;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) car.speed += accel * dt;
+  else if (keys.has('KeyS') || keys.has('ArrowDown')) car.speed -= accel * dt;
+  else car.speed -= Math.sign(car.speed) * drag * dt;
+  if (keys.has('Space')) car.speed -= Math.sign(car.speed) * brakeDecel * dt;
+  car.speed = Math.max(-8, Math.min(26, car.speed));
+  if (Math.abs(car.speed) < 0.05) car.speed = 0;
+
+  const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)
+                   - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
+  car.steer += (steerInput * 0.5 - car.steer) * Math.min(1, dt * 8);
+  car.yaw += car.steer * car.speed * dt * 0.4;
+  car.x += Math.sin(car.yaw) * car.speed * dt;
+  car.z += Math.cos(car.yaw) * car.speed * dt;
+
+  carMesh.position.set(car.x, 0, car.z);
+  carMesh.rotation.y = car.yaw;
+
+  tmpTarget.set(car.x, 0, car.z);
+  controls.target.lerp(tmpTarget, Math.min(1, dt * 6));
+  tmpCam.set(car.x - Math.sin(car.yaw) * 16, 12, car.z - Math.cos(car.yaw) * 16);
+  camera.position.lerp(tmpCam, Math.min(1, dt * 4));
+
+  let active = 0;
+  for (const a of ai) {
+    const d = Math.hypot(a.data.x - car.x, a.data.z - car.z);
+    if (!a.active && d < SPAWN_R) { a.active = true; a.mesh.visible = true; }
+    else if (a.active && d > DESPAWN_R) { a.active = false; a.mesh.visible = false; }
+    if (a.active) {
+      active++;
+      const v = a.data;
+      v.x += Math.sin(v.yaw) * v.speed * dt;
+      v.z += Math.cos(v.yaw) * v.speed * dt;
+      a.mesh.position.set(v.x, 0, v.z);
+      a.mesh.rotation.y = v.yaw;
     }
+  }
+  countEl.textContent = active;
+  spdEl.textContent = Math.round(Math.abs(car.speed) * 3.6);
+}
 
-    renderer.setAnimationLoop(() => { update(); controls.update(); renderer.render(scene, camera); });
-  </script>
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
 </body>
 </html>
