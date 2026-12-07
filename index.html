@@ -55,7 +55,7 @@
   #driveHud .help { color: #9fb0c3; font-size: 11px; line-height: 1.35; flex: 1; }
   #driveHud .help b { color: #eef3f8; }
   #driveHud button { padding: 9px 12px; text-align: center; }
-  #vr { position: absolute; right: 14px; bottom: 14px; width: 152px; pointer-events: auto; }
+  #vr { width: 100%; pointer-events: auto; margin-top: 2px; }
   #vr button { position: static !important; width: 100% !important; margin: 0 !important; }
   #status {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
@@ -90,6 +90,7 @@
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
     <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera</div>
+    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers (push up/down for gas/brake) · <b>Y</b> reseat · <b>B</b> reset</div>
   </div>
   <div id="buttons" class="panel">
     <button id="btnDrive" class="primary">Drive</button>
@@ -98,6 +99,7 @@
     <button id="btnStreet">Street level</button>
     <button id="btnReset">Reset car</button>
     <button id="btnPin">Hide pin</button>
+    <div id="vr"></div>
   </div>
   <div id="driveHud" class="panel" hidden>
     <div class="speed"><span id="speedVal">0</span><small>km/h</small></div>
@@ -105,7 +107,6 @@
     <div class="help"><b>WASD</b> drive · <b>Space</b> handbrake · <b>R</b> reset · <b>C</b> camera · <b>Esc</b> exit</div>
     <button id="btnExitDrive">Exit</button>
   </div>
-  <div id="vr"></div>
   <div id="warn" class="panel"></div>
   <div id="status">
     <div id="statusText">Loading Yorkville…</div>
@@ -577,6 +578,7 @@ const vr = {
   presentingFrames: 0,
   lastControllers: null,
   previousSecondary: false,
+  previousRightSecondary: false,
   hands: {},
 };
 
@@ -1328,6 +1330,10 @@ function updateVrDriving(dt) {
   if (controllers.left.secondary && !vr.previousSecondary) recenterSeat();
   vr.previousSecondary = controllers.left.secondary;
 
+  // B / right secondary drops the car back at the spawn point.
+  if (controllers.right.secondary && !vr.previousRightSecondary) resetCar();
+  vr.previousRightSecondary = controllers.right.secondary;
+
   const hands = vr.seated ? handPositions() : {};
   vr.hands = hands;
 
@@ -1353,9 +1359,17 @@ function updateVrDriving(dt) {
   }
 
   // Pedals: right trigger gas, left trigger brake. Braking cuts throttle so
-  // pressing both triggers can never fight itself.
+  // pressing both triggers can never fight itself. If neither trigger is used,
+  // the right thumbstick doubles as gas/brake for seated play (push forward =
+  // gas, pull back = brake), so you can drive without holding a trigger.
   let throttle = controllers.right.trigger;
   let brake = controllers.left.trigger;
+  const stickY = controllers.right.stickY;
+  if (throttle < 0.05 && brake < 0.05 && Math.abs(stickY) > 0.35) {
+    const amount = Math.min(1, (Math.abs(stickY) - 0.35) / 0.55);
+    if (stickY < 0) throttle = amount;
+    else brake = amount;
+  }
   if (brake > 0.12) throttle = 0;
   if (throttle < 0.05) throttle = 0;
   if (brake < 0.05) brake = 0;
@@ -1735,6 +1749,7 @@ async function setupXR() {
     supported = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr'));
   } catch { /* no WebXR */ }
   if (!supported) { host.style.display = 'none'; return; }
+  document.getElementById('hintVR').hidden = false;
 
   const button = VRButton.createButton(renderer, {
     optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
@@ -1742,8 +1757,8 @@ async function setupXR() {
   button.style.cssText = [
     'position:static', 'width:100%', 'margin:0', 'padding:12px 10px',
     'border:1px solid rgba(255,255,255,.22)', 'border-radius:8px',
-    'background:#1f6feb', 'color:#fff', 'cursor:pointer',
-    'font:600 12px -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif'
+    'background:#1f8f52', 'color:#fff', 'cursor:pointer',
+    'font:700 12px -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif'
   ].join(';');
   host.appendChild(button);
 
@@ -1780,6 +1795,9 @@ async function setupXR() {
     vr.presentingFrames = 0;
     vr.frame = null;
     vr.hands = {};
+    vr.lastControllers = null;
+    vr.previousSecondary = false;
+    vr.previousRightSecondary = false;
     syncWorld();
   });
   renderer.xr.addEventListener('sessionend', () => {
@@ -1794,6 +1812,9 @@ async function setupXR() {
     vr.presentingFrames = 0;
     vr.frame = null;
     vr.hands = {};
+    vr.lastControllers = null;
+    vr.previousSecondary = false;
+    vr.previousRightSecondary = false;
     if (state.mode === 'drive') {
       controls.enabled = false;
       snapChaseCamera();

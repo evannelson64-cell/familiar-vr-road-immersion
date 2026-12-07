@@ -52,22 +52,32 @@ trigger brakes.
 
 ### Meta Quest / WebXR
 
-With a headset connected over HTTPS or `localhost`, an **Enter VR** button appears
-in the lower-right corner. Entering VR starts drive mode automatically and swaps
-the external car for a cockpit view with a hood, dashboard, steering wheel, and a
-live speed display on the dash.
+With a headset connected over HTTPS or `localhost`, an **Enter VR (Quest)** button
+appears in the top-right button panel. Entering VR starts drive mode automatically
+and swaps the external car for a cockpit view with a hood, dashboard, steering
+wheel, and a live speed display on the dash.
 
 | Quest control | Action |
 | --- | --- |
-| Left thumbstick ← / → | Steer |
+| Squeeze both grips on the wheel rim and turn | Steer hands-on-wheel |
 | Right trigger | Accelerate |
 | Left trigger | Brake / reverse |
-| Right thumbstick ↑ / ↓ | Accelerate / brake (alternative) |
+| Left or right thumbstick ← / → | Steer (fallback when no hand is on the wheel) |
+| Right thumbstick ↑ / ↓ | Accelerate / brake (fallback when triggers are not used) |
+| `Y` (left controller) | Re-seat the cockpit around your current head position |
+| `B` (right controller) | Reset the car to the spawn point |
 
-The cockpit is built inside the viewer, so there is no second page to load. On a
-Quest, open the GitHub Pages URL in the Meta Quest Browser. VR requires a secure
-context (`https://` or `localhost`); plain `http://` on a LAN address will show a
-desktop-only warning instead of the VR button.
+The thumbstick fallback means the car is still drivable while seated or if the
+wheel is hard to reach. The cockpit is built inside the viewer, so there is no
+second page to load. On a Quest, open the GitHub Pages URL in the Meta Quest
+Browser. VR requires a secure context (`https://` or `localhost`); plain `http://`
+on a LAN address will show a desktop-only warning instead of the VR button.
+
+> **Live SUMO traffic on a headset:** the page connects to the bridge at
+> `wss://<page-host>:8765` when served over HTTPS. GitHub Pages can serve the VR
+> page, but it cannot proxy the local bridge, so the HUD reads "offline" there.
+> Run the bridge behind a TLS-enabled WebSocket server and open the page from the
+> same secure host if you want live AI traffic on the Quest.
 
 ## What was built
 
