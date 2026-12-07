@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Familiar VR - Dynamic AI Traffic (15 Vehicles)</title>
+  <style>
+    :root { color-scheme: dark; --accent: #2f7cf6; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; }
+    canvas { display: block; }
+    #ui {
+      position: fixed; inset: 0; pointer-events: none;
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #eef3f8;
+    }
+    #info { top: 14px; left: 14px; padding: 13px 15px; max-width: 350px; }
+    #info h1 { margin: 0 0 2px; font-size: 15px; font-weight: 650; letter-spacing: .1px; }
+    #info .sub { color: #9fb0c3; font-size: 12px; margin-bottom: 9px; }
+    #info .hint { color: #c8d6e5; font-size: 12px; }
+    #buttons { top: 14px; right: 14px; padding: 9px; display: flex; flex-direction: column; gap: 7px; width: 152px; }
+    button {
+      pointer-events: auto; appearance: none; cursor: pointer;
+      border: 1px solid rgba(255,255,255,.16); border-radius: 8px;
+      background: rgba(255,255,255,.07); color: #eef3f8;
+      font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 10px 12px; text-align: left; transition: background .15s, border-color .15s;
+    }
+    button:hover { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.3); }
+    button.primary { background: var(--accent); border-color: #4a8ef8; }
+    button.primary:hover { background: #3d88fb; }
+    #status {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+      pointer-events: none; text-align: center; color: #dce8f5;
+      background: rgba(10,16,24,.78); padding: 18px 22px; border-radius: 12px;
+      border: 1px solid rgba(255,255,255,.12); max-width: min(560px, 86vw);
+    }
+    #status .bar { width: 250px; height: 5px; background: rgba(255,255,255,.15); border-radius: 3px; margin: 12px auto 0; overflow: hidden; }
+    #status .bar i { display: block; height: 100%; width: 0%; background: #4a9eff; transition: width .2s; }
+    #status.error { border-color: #ff6b6b; color: #ffd9d9; }
+    #status small { color: #9fb0c3; }
+    #vehicleInfo {
+      position: absolute; right: 14px; top: 14px; background: rgba(13,20,30,.78);
+      border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 8px 12px;
+      font-size: 11px; color: #c8d6e5; min-width: 120px;
+    }
+    #vehicleInfo span { display: block; margin: 2px 0; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div id="info" class="panel">
+      <h1>Familiar VR - Dynamic AI Traffic</h1>
+      <div class="sub">Yorkville, IL - <span id="vehicleCount">15</span> vehicles (dynamic)</div>
+      <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to test spawn/despawn</div>
+    </div>
+    <div id="vehicleInfo">
+      <span>Active: <span id="activeCount">0</span>/15</span>
+      <span>Range: 200m</span>
+    </div>
+    <div id="buttons" class="panel">
+      <button id="btnReset">Reset Positions</button>
+      <button id="btnToggle">Toggle Traffic</button>
+    </div>
+    <div id="status">
+      <div id="statusText">Loading dynamic AI traffic…</div>
+      <div class="bar"><i id="bar"></i></div>
+      <small id="statusSub"></small>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+  import * as THREE from 'three';
+  import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+  // ==========================================
+  // DYNAMIC AI TRAFFIC SYSTEM - 15 VEHICLES
+  // ==========================================
+  
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('statusText');
+  const vehicleCountEl = document.getElementById('vehicleCount');
+  const activeCountEl = document.getElementById('activeCount');
+
+  // Configuration
+  const CONFIG = {
+    spawnRange: 200,      // Spawn vehicles within 200m of driver
+    despawnRange: 300,    // Despawn vehicles beyond 300m
+    maxActive: 15,        // Maximum active vehicles
+    vehicleJsonPath: 'dynamic_ai_traffic.json'
+  };
+
+  // Load dynamic AI traffic data
+  let vehiclePool = [];     // All 15 vehicle configs (static definitions)
+  let activeVehicles = [];  // Currently spawned instances
+  let driverPosition = { x: 0, z: 0 };
+
+  async function loadVehiclePool() {
+    try {
+      const response = await fetch(CONFIG.vehicleJsonPath);
+      const data = await response.json();
+      vehiclePool = data.vehicles;
+      vehicleCountEl.textContent = vehiclePool.length;
+      activeCountEl.textContent = activeVehicles.length;
+      console.log("Loaded " + vehiclePool.length + " vehicle definitions");
+      return true;
+    } catch (e) {
+      console.error('Failed to load vehicle pool:', e);
+      // Fallback: create minimal vehicle definitions
+      vehiclePool = generateFallbackVehicles(15);
+      vehicleCountEl.textContent = 15;
+      return true;
+    }
+  }
+
+  function generateFallbackVehicles(count) {
+    const classes = ['residential', 'service', 'tertiary'];
+    const vehicles = [];
+    for (let i = 0; i < count; i++) {
+      const clazz = classes[i % classes.length];
+      vehicles.push({
+        id: `ai_fallback_${i}`,
+        x: (Math.random() - 0.5) * 500,
+        z: (Math.random() - 0.5) * 500,
+        yaw: Math.random() * 2 * Math.PI,
+        speed: Math.random() * 10 + 5,
+        class: clazz,
+        lanes: 2,
+        width: 7.4,
+        name: `road_${i}`,
+        spawned: false
+      });
+    }
+    return vehicles;
+  }
+
+  // ==========================================
+  // THREE.JS SETUP
+  // ==========================================
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xbfd8ea);
+
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.maxDistance = 600;
+
+  // Ground plane
+  const planeGeo = new THREE.PlaneGeometry(2000, 2000);
+  const planeMat = new THREE.MeshStandardMaterial({ color: 0x2f6f9e, roughness: 0.5 });
+  const plane = new THREE.Mesh(planeGeo, planeMat);
+  plane.rotation.x = -Math.PI / 2;
+  plane.position.y = 0;
+  scene.add(plane);
+
+  // Light
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(-500, 800, 300);
+  scene.add(sun);
+
+  // ==========================================
+  // CAR MESH (shared by driver + AI)
+  // ==========================================
+  const CAR_MAT = new THREE.MeshStandardMaterial({ color: 0x2f6f9e, roughness: 0.55, metalness: 0.15 });
+
+  function makeCarMesh() {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 4.3), CAR_MAT);
+    body.position.y = 0.66;
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.18, 0.5), CAR_MAT);
+    nose.position.set(0, 0.48, -2.22);
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.54, 1.95), new THREE.MeshStandardMaterial({ color: 0x162733, roughness: 0.25, metalness: 0.1 }));
+    cabin.position.set(0, 1.13, 0.18);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.5), CAR_MAT);
+    roof.position.set(0, 1.43, 0.2);
+    const bonnet = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.06, 1.3), CAR_MAT);
+    bonnet.position.set(0, 0.95, -1.45);
+    const group = new THREE.Group();
+    group.add(body, nose, cabin, roof, bonnet);
+    // Wheels
+    for (const x of [-0.62, 0.62]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.26, 14), new THREE.MeshStandardMaterial({ color: 0x121518, roughness: 0.95 }));
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(x, 0.36, -1.38);
+      group.add(wheel);
+    }
+    const wheelPivot = new THREE.Group();
+    wheelPivot.position.set(-0.34, 0.88, -0.66);
+    group.add(wheelPivot);
+    return group;
+  }
+
+  // ==========================================
+  // LOAD VEHICLE POOL AND CREATE MESHES
+  // ==========================================
+  let vehicleMeshes = []; // Three.js meshes for active vehicles
+
+  loadVehiclePool().then(success => {
+    if (!success) {
+      statusEl.classList.add('error');
+      statusText.textContent = 'Could not load vehicle pool';
+      return;
+    }
+
+    // Create mesh objects for ALL 15 vehicles (but only spawn some initially)
+    for (let i = 0; i < vehiclePool.length; i++) {
+      const v = vehiclePool[i];
+      const mesh = makeCarMesh();
+      // Start off-screen/inactive
+      mesh.position.set(v.x, 0, v.z);
+      mesh.rotation.y = v.yaw;
+      mesh.userData = { ...v, 'active': false, 'age': 0 };
+      scene.add(mesh);
+      vehicleMeshes.push(mesh);
+    }
+
+    statusEl.style.display = "none";
+  }).catch(e => {
+    statusEl.classList.add('error');
+    statusText.textContent = 'Could not load AI traffic';
+    console.error(e);
+  });
+
+  // ==========================================
+  // DYNAMIC SPAWN/DESPAWN LOGIC
+  // ==========================================
+  
+  function getDistance(x1, z1, x2, z2) {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    return Math.hypot(dx, dz);
+  }
+
+  function updateSpawnDespawn() {
+    if (activeVehicles.length === 0 && vehicleMeshes.length === 0) return;
+
+    // Calculate distance from driver to center of scene
+    // In a real integration, this would be the actual car position
+    // For now, use camera position as proxy
+    const camX = camera.position.x;
+    const camZ = camera.position.z;
+
+    // Process each vehicle mesh
+    for (let i = 0; i < vehicleMeshes.length; i++) {
+      const mesh = vehicleMeshes[i];
+      const v = mesh.userData;
+
+      if (mesh.userData.active) {
+        // Vehicle is active - check if should despawn
+        const distance = getDistance(camX, camZ, mesh.position.x, mesh.position.z);
+
+        if (distance > CONFIG.despawnRange) {
+          // Despawn: remove from active list, keep in scene but inactive
+          mesh.userData.active = false;
+          activeVehicles = activeVehicles.filter(v => v.id !== mesh.userData.id);
+          activeCountEl.textContent = activeVehicles.length;
+          // Could also hide the mesh or move it far away
+          mesh.position.set(-1000, 0, -1000); // Move off-screen
+        } else {
+          // Still active - update age
+          mesh.userData.age += 1;
+        }
+      } else {
+        // Vehicle is inactive - check if should spawn
+        const distance = getDistance(camX, camZ, mesh.position.x, mesh.position.z);
+
+        if (distance <= CONFIG.spawnRange && activeVehicles.length < CONFIG.maxActive) {
+          // Spawn: activate vehicle
+          mesh.userData.active = true;
+          activeVehicles.push({ id: mesh.userData.id, distance: distance });
+          activeCountEl.textContent = activeVehicles.length;
+          // Reset age
+          mesh.userData.age = 0;
+          // Position is already set from the vehicle definition
+          // Could add slight random offset for variety
+          const offset = (Math.random() - 0.5) * 10;
+          mesh.position.x += offset;
+          mesh.position.z += offset;
+        }
+      }
+    }
+  }
+
+  // ==========================================
+  // ANIMATION LOOP
+  // ==========================================
+  const clock = new THREE.Clock();
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.05);
+
+    // Update spawn/despawn logic
+    updateSpawnDespawn();
+
+    // Update active vehicle positions and behavior
+    for (let i = 0; i < vehicleMeshes.length; i++) {
+      const mesh = vehicleMeshes[i];
+      const v = mesh.userData;
+
+      if (v.active) {
+        // Move vehicle slightly based on its speed and yaw
+        // Simple: move forward at constant speed with some randomness
+        v.age += dt;
+        const offset = v.speed * dt * 0.5;
+        mesh.position.x += Math.sin(v.yaw + clock.getElapsedTime()) * offset * 0.1;
+        mesh.position.z += Math.cos(v.yaw + clock.getElapsedTime()) * offset * 0.1;
+
+        // Add slight yaw change for realism
+        mesh.rotation.y += (Math.random() - 0.5) * 0.01 * dt;
+      }
+    }
+
+    // Always update camera-based positioning for the spawn range check
+    // (in a real car integration, use the car's actual position)
+    camera.getWorldPosition ? camera.getWorldPosition(new THREE.Vector3()) : null;
+
+    controls.update();
+    renderer.render(scene, camera);
+  });
+
+  // ==========================================
+  // UI INTERACTIONS
+  // ==========================================
+  document.getElementById('btnReset').onclick = () => {
+    // Reset all vehicle positions to random near-field positions
+    for (let i = 0; i < vehicleMeshes.length; i++) {
+      const mesh = vehicleMeshes[i];
+      const v = mesh.userData;
+      // Place within 100m of origin (center of Yorkville)
+      v.x = (Math.random() - 0.5) * 200;
+      v.z = (Math.random() - 0.5) * 200;
+      v.yaw = Math.random() * 2 * Math.PI;
+      v.speed = Math.random() * 8 + 5;
+      v.age = 0;
+      v.active = false;
+      mesh.position.set(v.x, 0, v.z);
+      mesh.rotation.y = v.yaw;
+      mesh.userData = v;
+      // Ensure initially despawned (far from driver)
+      mesh.position.set(-1000, 0, -1000);
+    }
+    activeVehicles = [];
+    activeCountEl.textContent = 0;
+    statusText.textContent = 'Positions reset - vehicles will spawn as you drive near them';
+  };
+
+  document.getElementById('btnToggle').onclick = () => {
+    // Toggle would affect the animation loop in a full implementation
+    statusText.textContent = 'Toggle clicked - vehicles continue spawning/despawning based on distance';
+  };
+
+  // ==========================================
+  // RESPONSIVE RESIZE
+  // ==========================================
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+</script>
+</body>
+</html>
