@@ -201,16 +201,25 @@ The whole SUMO toolchain lives outside this repo on the external drive
 
    ```bash
    cd /Volumes/Untitled/sumo_work/net
-   ./build_net.sh          # out/yorkville.net.xml
-   ./make_routes.sh 4 3600 # out/routes.rou.xml  (~15-20 concurrent cars)
+   ./build_net.sh              # out/yorkville.net.xml
+   python3 make_local_routes.py # out/routes.rou.xml (traffic near the spawn)
    ```
+
+   `make_local_routes.py` keeps trips within ~700 m of the Tuma Road spawn
+   (period 5 s ≈ 18-20 concurrent cars). `make_routes.sh` is the whole-map
+   variant. `--offset.disable-normalization` in `build_net.sh` is essential:
+   without it `netconvert` shifts the coordinates and SUMO no longer lines up
+   with the GLB.
 
 2. Start the bridge (SUMO runs headless + streams over WebSocket):
 
    ```bash
    cd /Volumes/Untitled/sumo_work
-   ./bridgevenv/bin/python bridge/sumo_bridge.py --port 8765
+   ./bridgevenv/bin/python bridge/sumo_bridge.py --port 8765 --warmup 180
    ```
+
+   `--warmup 180` fast-forwards 3 simulated minutes so traffic is already
+   flowing when the page connects.
 
    Or test the browser layer with fake cars, no SUMO:
 

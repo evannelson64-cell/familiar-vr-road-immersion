@@ -213,9 +213,9 @@ const AI = {
   connected: false,
   count: 0,
   retry: 0,
-  // SUMO reports the front-bumper centre (default car length 5 m);
-  // push the mesh back 2.5 m so it is centred on the simulated body.
-  bumperOffset: 2.5,
+  // SUMO reports the front-bumper centre; the generated vType is 4.4 m long,
+  // so push the mesh back 2.2 m to centre it on the simulated body.
+  bumperOffset: 2.2,
 };
 
 const aiHud = document.createElement('div');
