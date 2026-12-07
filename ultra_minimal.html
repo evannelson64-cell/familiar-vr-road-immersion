@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><title>Familiar VR - 15 Cars</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html,body { height: 100%; overflow: hidden; background: #0d1117; font-family: system-ui; }
+#c { width: 100%; height: 100%; display: block; }
+#h { position: fixed; top: 10px; left: 10px; color: #eef3f8; z-index: 10; }
+#h2 { margin: 5px 0; font-size: 14px; }
+#info { position: fixed; right: 10px; top: 10px; background: rgba(10,10,20,0.8); 
+        border: 1px solid #333; border-radius: 6px; padding: 10px; z-index: 10; max-width: 200px; }
+.b { margin: 4px 0; font-size: 12px; }
+.error { color: #ff5f5f; }
+</style></head>
+<body>
+<div id="h">Familiar VR - 15 AI Cars ✓</div>
+<div id="c"></div>
+<div id="info">
+<span class="b">Vehicles loaded: <span id="vcount">15</span></span><br>
+<span class="b">Status: Initializing Three.js...</span>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+const canvas = document.getElementById('c');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
+camera.position.set(0, 15, 30);
+camera.lookAt(0, 0, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(canvas.clientWidth, canvas.clientHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+canvas.appendChild(renderer.domElement);
+const light = new THREE.DirectionalLight(0xffffff, 1.5);
+light.position.set(50, 50, 50);
+scene.add(light);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 2));
+const mat = new THREE.MeshStandardMaterial({ color: 0x2f6f9e, roughness: 0.5 });
+const cars = [];
+const cnt = document.getElementById('vcount');
+cnt.textContent = 15;
+for (let i = 0; i < 15; i++) {
+  const v = vehicles[i];
+  const car = new THREE.Mesh(
+    new THREE.BoxGeometry(1.9, 0.55, 4.3),
+    mat
+  );
+  car.position.set(v.x, 0, v.z);
+  car.rotation.y = v.yaw;
+  car.userData = { id: v.id, x: v.x, z: v.z, yaw: v.yaw, speed: v.speed };
+  scene.add(car);
+  cars.push(car);
+}
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(100, 32, 32),
+  new THREE.MeshBasicMaterial({ color: 0x87CEEB, side: THREE.BackSide })
+);
+scene.add(sky);
+let t = 0;
+renderer.setAnimationLoop(() => {
+  t += 0.016;
+  for (const c of cars) {
+    c.position.x += Math.sin(c.userData.yaw + t) * 0.05;
+    c.position.z += Math.cos(c.userData.yaw + t) * 0.05;
+    c.rotation.y += (Math.random() - 0.5) * 0.02;
+  }
+  renderer.render(scene, camera);
+});
+</script>
+</body></html>
