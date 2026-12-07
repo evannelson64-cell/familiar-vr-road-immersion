@@ -180,6 +180,51 @@ The public build omits the exact street address and the Esri satellite compariso
 image. The model still contains the same neighborhood geometry; keep the credits
 below with it if you redistribute or rebuild the scene.
 
+## SUMO AI traffic (rules-of-the-road)
+
+The viewer can render **live AI traffic simulated by SUMO**. Cars obey lanes,
+junction right-of-way and car-following because the positions come from the
+simulation, not from scripted motion.
+
+```
+Yorkville polylines ──► SUMO plain XML ──► netconvert ──► sumo
+                                                           │ TraCI
+                                                    bridge (Python)
+                                                           │ WebSocket
+                                             index.html (three.js / WebXR)
+```
+
+The whole SUMO toolchain lives outside this repo on the external drive
+(`/Volumes/Untitled/sumo_work`, see its `README.md` for build details).
+
+1. Build the network (Tier A) and demand:
+
+   ```bash
+   cd /Volumes/Untitled/sumo_work/net
+   ./build_net.sh          # out/yorkville.net.xml
+   ./make_routes.sh 4 3600 # out/routes.rou.xml  (~15-20 concurrent cars)
+   ```
+
+2. Start the bridge (SUMO runs headless + streams over WebSocket):
+
+   ```bash
+   cd /Volumes/Untitled/sumo_work
+   ./bridgevenv/bin/python bridge/sumo_bridge.py --port 8765
+   ```
+
+   Or test the browser layer with fake cars, no SUMO:
+
+   ```bash
+   ./bridgevenv/bin/python bridge/sumo_bridge.py --mock 12 --port 8765
+   ```
+
+3. `./serve.sh` and open <http://localhost:8000/>. The HUD shows
+   `SUMO traffic: N vehicles` when the bridge is connected, or
+   `offline (run the bridge to enable)` otherwise.
+
+WebSockets cannot connect from an `https://` page (such as GitHub Pages) to a
+plain `ws://localhost` server, so live traffic requires the local server.
+
 ## Credits
 
 - Map data © OpenStreetMap contributors, ODbL.
