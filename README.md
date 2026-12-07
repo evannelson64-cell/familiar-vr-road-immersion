@@ -76,8 +76,22 @@ on a LAN address will show a desktop-only warning instead of the VR button.
 > **Live SUMO traffic on a headset:** the page connects to the bridge at
 > `wss://<page-host>:8765` when served over HTTPS. GitHub Pages can serve the VR
 > page, but it cannot proxy the local bridge, so the HUD reads "offline" there.
-> Run the bridge behind a TLS-enabled WebSocket server and open the page from the
-> same secure host if you want live AI traffic on the Quest.
+> Point the page at a TLS tunnel instead:
+>
+> ```text
+> https://evannelson64-cell.github.io/familiar-vr-road-immersion/?bridge=wss://your-tunnel-host
+> ```
+>
+> For example, this exposes the local bridge through a public HTTPS/WSS tunnel
+> without an account:
+>
+> ```bash
+> ssh -R 80:127.0.0.1:8765 nokey@localhost.run
+> ```
+>
+> Then open the GitHub Pages URL with `?bridge=wss://<the-host-it-prints>`. The
+> query parameter accepts `wss://`, `https://`, or a bare hostname; it is handy
+> for any tunnel or reverse proxy that terminates TLS in front of the bridge.
 
 ## What was built
 

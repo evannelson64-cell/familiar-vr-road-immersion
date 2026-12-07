@@ -208,8 +208,23 @@ scene.add(sun);
 const aiTraffic = new THREE.Group();
 world.add(aiTraffic);
 const aiCars = new Map();
+// The bridge normally lives on the page's own host at :8765. A `?bridge=`
+// query parameter can point it at a tunnel (e.g. a Cloudflare quick tunnel)
+// when the page is served from GitHub Pages.
+function resolveBridgeUrl() {
+  const requested = new URLSearchParams(location.search).get('bridge');
+  if (requested) {
+    let url = requested.trim().replace(/\/+$/, '');
+    if (/^https:\/\//i.test(url)) url = `wss://${url.slice(8)}`;
+    else if (/^http:\/\//i.test(url)) url = `ws://${url.slice(7)}`;
+    else if (!/^wss?:\/\//i.test(url)) url = `wss://${url}`;
+    return url;
+  }
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8765`;
+}
+
 const AI = {
-  url: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8765`,
+  url: resolveBridgeUrl(),
   ws: null,
   connected: false,
   count: 0,
