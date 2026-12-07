@@ -112,9 +112,13 @@ window.addEventListener('keyup', e => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.08;
+// No damping/spring: orbit and the up/down (polar) angle respond 1:1 to the
+// mouse and stay exactly where you leave them. Position-following the car is
+// handled separately below (instant translation, no spring).
+controls.enableDamping = false;
+controls.rotateSpeed = 0.9;
 controls.maxPolarAngle = Math.PI * 0.49;   // don't go below the ground
+controls.minPolarAngle = 0.05;             // don't flip over the top either
 controls.minDistance = 5;
 controls.maxDistance = 400;
 controls.screenSpacePanning = false;
