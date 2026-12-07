@@ -213,8 +213,9 @@ const AI = {
   connected: false,
   count: 0,
   retry: 0,
-  // SUMO reports the front-bumper centre; push the mesh back to its body centre.
-  bumperOffset: 2.2,
+  // SUMO reports the front-bumper centre (default car length 5 m);
+  // push the mesh back 2.5 m so it is centred on the simulated body.
+  bumperOffset: 2.5,
 };
 
 const aiHud = document.createElement('div');
@@ -320,8 +321,9 @@ function connectAiTraffic() {
 }
 
 function updateAiTraffic(dt) {
-  const cx = state.offset ? state.offset.x : (state.center ? state.center.x : 0);
-  const cz = state.offset ? state.offset.z : (state.center ? state.center.z : 0);
+  if (!state.offset) return; // wait until the world is recentred
+  const cx = state.offset.x;
+  const cz = state.offset.z;
   const k = 1 - Math.exp(-dt * 14); // smooth between 10 Hz snapshots
   for (const rec of aiCars.values()) {
     if (!rec.target) { rec.mesh.visible = false; continue; }
