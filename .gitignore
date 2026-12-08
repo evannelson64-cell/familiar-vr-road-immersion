@@ -4,3 +4,5 @@ __pycache__/
 .DS_Store
 http.log
 view.log
+.venv-traffic/
+.traffic_token

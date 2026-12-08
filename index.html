@@ -211,8 +211,21 @@ const aiCars = new Map();
 // The bridge normally lives on the page's own host at :8765. A `?bridge=`
 // query parameter can point it at a tunnel (e.g. a Cloudflare quick tunnel)
 // when the page is served from GitHub Pages.
+// `?token=` is saved to localStorage once so the plain bookmark keeps working.
+const AI_TOKEN = (() => {
+  const q = new URLSearchParams(location.search);
+  if (q.has('token')) {
+    localStorage.setItem('trafficToken', q.get('token'));
+    q.delete('token');
+    history.replaceState(null, '', location.pathname + (q.toString() ? `?${q}` : ''));
+  }
+  return localStorage.getItem('trafficToken') || '';
+})();
+
 function resolveBridgeUrl() {
-  const requested = new URLSearchParams(location.search).get('bridge');
+  const q = new URLSearchParams(location.search);
+  if (q.has('bridge')) localStorage.setItem('trafficBridge', q.get('bridge'));
+  const requested = q.get('bridge') || localStorage.getItem('trafficBridge');
   if (requested) {
     let url = requested.trim().replace(/\/+$/, '');
     if (/^https:\/\//i.test(url)) url = `wss://${url.slice(8)}`;
@@ -315,6 +328,7 @@ function connectAiTraffic() {
   }
   AI.ws = ws;
   ws.onopen = () => {
+    if (AI_TOKEN) ws.send(JSON.stringify({ hello: AI_TOKEN }));
     AI.connected = true;
     AI.retry = 0;
     updateAiHud();
@@ -336,8 +350,35 @@ function connectAiTraffic() {
   ws.onerror = () => { try { ws.close(); } catch (err) {} };
 }
 
+/** Push the player's car out of AI cars (circle vs circle) and shed speed. */
+function collideWithAiTraffic() {
+  for (const rec of aiCars.values()) {
+    if (!rec.seen || !rec.mesh.visible) continue;
+    const dx = car.x - rec.mesh.position.x;
+    const dz = car.z - rec.mesh.position.z;
+    const d = Math.hypot(dx, dz);
+    const min = 2.4;
+    if (d < min && d > 0.01) {
+      car.x += (dx / d) * (min - d);
+      car.z += (dz / d) * (min - d);
+      car.speed *= 0.6;
+    }
+  }
+}
+
+let aiLastPose = 0;
 function updateAiTraffic(dt) {
   if (!state.offset) return; // wait until the world is recentred
+  // Tell the bridge where the player is: SUMO traffic reacts to the player, and
+  // the bridge only streams cars near them.
+  const now = performance.now();
+  if (AI.connected && AI.ws?.readyState === 1 && state.mode === 'drive' && now - aiLastPose > 100) {
+    aiLastPose = now;
+    AI.ws.send(JSON.stringify({ p: [
+      +(car.x + state.offset.x).toFixed(2), +(car.z + state.offset.z).toFixed(2),
+      +car.yaw.toFixed(3), +car.speed.toFixed(2),
+    ] }));
+  }
   const cx = state.offset.x;
   const cz = state.offset.z;
   const k = 1 - Math.exp(-dt * 14); // smooth between 10 Hz snapshots
@@ -1854,6 +1895,7 @@ renderer.setAnimationLoop(() => {
   if (state.mode === 'drive') {
     gatherInput(dt);
     updateCar(dt);
+    collideWithAiTraffic();
     if (renderer.xr.isPresenting) {
       syncWorld();
     } else {
