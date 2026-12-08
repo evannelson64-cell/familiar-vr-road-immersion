@@ -64,6 +64,8 @@ async def broadcast(payload):
         return
     sends = []
     for ws, c in list(CLIENTS.items()):
+        if c["role"] == "wheel":
+            continue
         pose = c["pose"]
         if pose:
             px, py = pose[0], -pose[1]          # viewer z (south) -> SUMO y (north)
@@ -85,16 +87,26 @@ async def handler(ws):
                 return
         except Exception:
             return
-    c = {"id": secrets.token_hex(3), "pose": None}
+    c = {"id": secrets.token_hex(3), "pose": None, "role": "player"}
     CLIENTS[ws] = c
     print(f"[bridge] client connected ({len(CLIENTS)} total)")
     try:
         await ws.send(json.dumps({"type": "hello", "version": 1}))
         async for msg in ws:
             try:
-                p = json.loads(msg).get("p")
+                m = json.loads(msg)
             except Exception:
                 continue
+            if m.get("role") == "wheel":      # a steering-wheel reader, not a viewer
+                c["role"] = "wheel"
+                continue
+            w = m.get("w")
+            if c["role"] == "wheel" and isinstance(w, list) and len(w) == 4 and all(isinstance(q, (int, float)) for q in w):
+                out = json.dumps({"type": "wheel", "s": w[0], "t": w[1], "b": w[2], "btn": int(w[3])}, separators=(",", ":"))
+                await asyncio.gather(*(o.send(out) for o, oc in list(CLIENTS.items()) if oc["role"] != "wheel"),
+                                     return_exceptions=True)
+                continue
+            p = m.get("p")
             if isinstance(p, list) and len(p) == 4 and all(isinstance(q, (int, float)) for q in p):
                 c["pose"] = p
     finally:

@@ -236,6 +236,11 @@ function resolveBridgeUrl() {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8765`;
 }
 
+// Steering wheel (G29) fed through the bridge by traffic/wheel_client.py. Used instead of
+// thumbsticks/keyboard while its data is fresh. Press G to switch it on or off.
+const wheelIn = { steer: 0, throttle: 0, brake: 0, btn: 0, t: -1e9, enabled: true };
+const wheelActive = () => wheelIn.enabled && performance.now() - wheelIn.t < 600;
+
 const AI = {
   url: resolveBridgeUrl(),
   ws: null,
@@ -260,7 +265,7 @@ document.body.appendChild(aiHud);
 
 function updateAiHud() {
   if (AI.connected) {
-    aiHud.textContent = `SUMO traffic: ${AI.count} vehicle${AI.count === 1 ? '' : 's'}`;
+    aiHud.textContent = `SUMO traffic: ${AI.count} vehicle${AI.count === 1 ? '' : 's'}${wheelActive() ? ' · G29 wheel' : ''}`;
     aiHud.style.color = '#4ade80';
   } else {
     aiHud.textContent = 'SUMO traffic: offline (run the bridge to enable)';
@@ -337,6 +342,10 @@ function connectAiTraffic() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch (err) { return; }
     if (msg.type === 'state') applyAiSnapshot(msg);
+    else if (msg.type === 'wheel') {
+      wheelIn.steer = msg.s; wheelIn.throttle = msg.t; wheelIn.brake = msg.b; wheelIn.btn = msg.btn | 0;
+      wheelIn.t = performance.now();
+    }
   };
   ws.onclose = () => {
     AI.ws = null;
@@ -654,6 +663,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'KeyR' && state.mode === 'drive') resetCar();
   if (event.code === 'KeyC' && state.mode === 'drive') state.chase = !state.chase;
+  if (event.code === 'KeyG') { wheelIn.enabled = !wheelIn.enabled; updateAiHud(); }
   if (event.code === 'Escape' && state.mode === 'drive') setMode('orbit');
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -1521,6 +1531,14 @@ function readGamepad() {
 }
 
 function gatherInput(dt = 1 / 60) {
+  if (wheelActive()) {
+    // wheel axis is + to the right; this page's steer is + to the left
+    input.steer = THREE.MathUtils.clamp(-wheelIn.steer, -1, 1);
+    input.throttle = THREE.MathUtils.clamp(wheelIn.throttle, 0, 1);
+    input.brake = THREE.MathUtils.clamp(wheelIn.brake, 0, 1);
+    input.handbrake = keys.has('Space');
+    return;
+  }
   if (renderer.xr.isPresenting) {
     const frame = updateVrDriving(dt);
     input.steer = frame?.steer ?? 0;
