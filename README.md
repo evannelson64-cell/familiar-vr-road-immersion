@@ -66,12 +66,35 @@ wheel, and a live speed display on the dash.
 | Right thumbstick ↑ / ↓ | Accelerate / brake (fallback when triggers are not used) |
 | `Y` (left controller) | Re-seat the cockpit around your current head position |
 | `B` (right controller) | Reset the car to the spawn point |
+| `A` (right controller) | Switch between the G29 wheel and the Quest controllers |
 
 The thumbstick fallback means the car is still drivable while seated or if the
 wheel is hard to reach. The cockpit is built inside the viewer, so there is no
 second page to load. On a Quest, open the GitHub Pages URL in the Meta Quest
 Browser. VR requires a secure context (`https://` or `localhost`); plain `http://`
 on a LAN address will show a desktop-only warning instead of the VR button.
+
+### Logitech G29 steering wheel
+
+`traffic/wheel_client.py` reads a G29 plugged into the Mac (base switch on
+**PS3**) and streams steering, throttle, brake and buttons to the bridge at
+60 Hz. The viewer uses it in place of the keyboard, gamepad and Quest
+controllers whenever wheel data arrives. Nothing changes when the wheel is
+unplugged, switched off, or silent for 600 ms: the old controls take over
+automatically.
+
+- **Toggle:** `A` on the right Quest controller inside VR, or `G` on the
+  desktop, switches back and forth between the G29 and the normal controls.
+  Pressing `A` again returns to the wheel.
+- **Dash badge:** the cockpit speed display shows `G29 WHEEL`,
+  `CONTROLLERS` or `KEYBOARD` so you always know which input is driving.
+- **Test / calibrate:** `traffic/wheel_test.py` opens a guided full-screen
+  window that asks you to hold full left, full right, accelerator, brake, and
+  clutch, then writes rest and extreme values to `/tmp/g29_test.json`.
+- **No force feedback** yet; the wheel is input-only.
+
+Requires a venv with `pygame`, `websockets` and SUMO's `traci` on
+`PYTHONPATH` (`.venv-traffic`, gitignored).
 
 > **Live SUMO traffic on a headset:** the page connects to the bridge at
 > `wss://<page-host>:8765` when served over HTTPS. GitHub Pages can serve the VR

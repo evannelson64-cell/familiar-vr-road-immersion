@@ -89,8 +89,8 @@
     <div class="sub">Tuma Road · Yorkville, IL · 1.6 km sample</div>
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
-    <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera</div>
-    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers (push up/down for gas/brake) · <b>Y</b> reseat · <b>B</b> reset</div>
+    <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard</div>
+    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers (push up/down for gas/brake) · <b>A</b> G29 / controllers · <b>Y</b> reseat · <b>B</b> reset</div>
   </div>
   <div id="buttons" class="panel">
     <button id="btnDrive" class="primary">Drive</button>
@@ -241,6 +241,16 @@ function resolveBridgeUrl() {
 const wheelIn = { steer: 0, throttle: 0, brake: 0, btn: 0, t: -1e9, enabled: true };
 const wheelActive = () => wheelIn.enabled && performance.now() - wheelIn.t < 600;
 
+/**
+ * Switch between the G29 (when it is connected) and the controllers/keyboard.
+ * Controllers keep working exactly as before whenever the wheel is missing,
+ * switched off, or has not sent data for 600 ms.
+ */
+function toggleWheelInput() {
+  wheelIn.enabled = !wheelIn.enabled;
+  updateAiHud();
+}
+
 const AI = {
   url: resolveBridgeUrl(),
   ws: null,
@@ -265,7 +275,11 @@ document.body.appendChild(aiHud);
 
 function updateAiHud() {
   if (AI.connected) {
-    aiHud.textContent = `SUMO traffic: ${AI.count} vehicle${AI.count === 1 ? '' : 's'}${wheelActive() ? ' · G29 wheel' : ''}`;
+    // Show which control the car is actually taking input from.
+    const source = wheelActive()
+      ? 'G29 wheel'
+      : (renderer.xr.isPresenting ? 'controllers' : 'keyboard');
+    aiHud.textContent = `SUMO traffic: ${AI.count} vehicle${AI.count === 1 ? '' : 's'} · ${source}`;
     aiHud.style.color = '#4ade80';
   } else {
     aiHud.textContent = 'SUMO traffic: offline (run the bridge to enable)';
@@ -652,6 +666,7 @@ const vr = {
   lastControllers: null,
   previousSecondary: false,
   previousRightSecondary: false,
+  previousPrimary: false,
   hands: {},
 };
 
@@ -663,7 +678,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.code === 'KeyR' && state.mode === 'drive') resetCar();
   if (event.code === 'KeyC' && state.mode === 'drive') state.chase = !state.chase;
-  if (event.code === 'KeyG') { wheelIn.enabled = !wheelIn.enabled; updateAiHud(); }
+  if (event.code === 'KeyG') toggleWheelInput();
   if (event.code === 'Escape' && state.mode === 'drive') setMode('orbit');
 });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
@@ -1305,6 +1320,12 @@ function drawSpeedScreen() {
   if (!canvas || !cockpit.visible) return;
   const g = canvas.getContext('2d');
   g.fillStyle = '#0b1116'; g.fillRect(0, 0, 512, 128);
+  // Small always-visible badge: which control is driving (readable in VR).
+  const wheelUsed = wheelActive();
+  g.fillStyle = wheelUsed ? '#7ee2a8' : '#5d6b7d';
+  g.font = '700 19px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText(wheelUsed ? 'G29 WHEEL' : (renderer.xr.isPresenting ? 'CONTROLLERS' : 'KEYBOARD'), 34, 15);
   g.fillStyle = '#dce8f5';
   g.font = '700 64px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -1474,6 +1495,11 @@ function updateVrDriving(dt) {
   if (controllers.right.secondary && !vr.previousRightSecondary) resetCar();
   vr.previousRightSecondary = controllers.right.secondary;
 
+  // A / right primary switches between the G29 wheel and the controllers, so
+  // the old controller driving is always one press away inside the headset.
+  if (controllers.right.primary && !vr.previousPrimary) toggleWheelInput();
+  vr.previousPrimary = controllers.right.primary;
+
   const hands = vr.seated ? handPositions() : {};
   vr.hands = hands;
 
@@ -1531,19 +1557,27 @@ function readGamepad() {
 }
 
 function gatherInput(dt = 1 / 60) {
+  // Always run the VR update while presenting. Reseat (Y), reset (B), the hand
+  // ghosts and the A toggle must keep working even when the G29 is driving.
+  const vrFrame = renderer.xr.isPresenting ? updateVrDriving(dt) : null;
   if (wheelActive()) {
     // wheel axis is + to the right; this page's steer is + to the left
     input.steer = THREE.MathUtils.clamp(-wheelIn.steer, -1, 1);
     input.throttle = THREE.MathUtils.clamp(wheelIn.throttle, 0, 1);
     input.brake = THREE.MathUtils.clamp(wheelIn.brake, 0, 1);
     input.handbrake = keys.has('Space');
+    if (vrFrame) {
+      // Turn the virtual wheel to match the real one.
+      vrFrame.steer = input.steer;
+      vrFrame.wheelAngle = input.steer * steeringWheel.halfLock;
+      vrFrame.wheelDriving = true;
+    }
     return;
   }
-  if (renderer.xr.isPresenting) {
-    const frame = updateVrDriving(dt);
-    input.steer = frame?.steer ?? 0;
-    input.throttle = frame?.throttle ?? 0;
-    input.brake = frame?.brake ?? 0;
+  if (vrFrame) {
+    input.steer = vrFrame.steer ?? 0;
+    input.throttle = vrFrame.throttle ?? 0;
+    input.brake = vrFrame.brake ?? 0;
     input.handbrake = false;
     return;
   }
@@ -1690,7 +1724,7 @@ function updateCar(dt) {
   if (renderer.xr.isPresenting && vr.frame) {
     // The wheel is driven directly by the hands, not by the smoothed car angle.
     cockpitWheel.rotation.z = vr.frame.wheelAngle;
-    const heldBoth = vr.frame.held.left && vr.frame.held.right;
+    const heldBoth = vr.frame.wheelDriving || (vr.frame.held.left && vr.frame.held.right);
     cockpit.userData.wheelMat.color.setHex(heldBoth ? 0x2f9d62 : 0x495256);
   } else {
     cockpitWheel.rotation.z = car.steer * 2.2;
@@ -2034,7 +2068,7 @@ document.getElementById('btnPin').onclick = () => {
 
 // Small debug handle, useful for automated checks and future tuning.
 window.__familiar = {
-  car, input, state, vr, steeringWheel, world,
+  car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput,
   xrSources() {
     const session = renderer.xr.getSession?.();
     if (!session) return [];
