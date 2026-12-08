@@ -127,8 +127,11 @@ def update_egos():
             traci.vehicle.setSpeedMode(eid, 0)
             traci.vehicle.setLaneChangeMode(eid, 0)
             EGO_IDS.add(eid)
-        # keepRoute=2: place at the exact x/y even when off the road network
-        traci.vehicle.moveToXY(eid, "", 0, x, -z, (-math.degrees(yaw)) % 360, keepRoute=2)
+        # keepRoute=0 snaps to the nearest road. (keepRoute=2, off-network, crashes SUMO 1.29.)
+        try:
+            traci.vehicle.moveToXY(eid, "", 0, x, -z, (-math.degrees(yaw)) % 360, keepRoute=0)
+        except traci.exceptions.TraCIException:
+            pass
         traci.vehicle.setSpeed(eid, max(0.0, spd))
 
 

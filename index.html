@@ -402,9 +402,17 @@ function updateAiTraffic(dt) {
       d = Math.atan2(Math.sin(d), Math.cos(d));
       rec.mesh.rotation.y += d * k;
     }
-    rec.mesh.position.y = state.height
-      ? state.height.at(rec.mesh.position.x, rec.mesh.position.z) + 0.02
-      : 0.02;
+    if (state.height) {
+      const px = rec.mesh.position.x; const pz = rec.mesh.position.z;
+      const fx = -Math.sin(rec.mesh.rotation.y); const fz = -Math.cos(rec.mesh.rotation.y);
+      const hf = state.height.at(px + fx * 1.8, pz + fz * 1.8);
+      const hb = state.height.at(px - fx * 1.8, pz - fz * 1.8);
+      rec.mesh.position.y = (hf + hb) / 2 + 0.02;
+      rec.mesh.rotation.order = 'YXZ';
+      rec.mesh.rotation.x += (Math.atan2(hf - hb, 3.6) - rec.mesh.rotation.x) * k;   // nose up when climbing
+    } else {
+      rec.mesh.position.y = 0.02;
+    }
     rec.mesh.visible = true;
   }
 }
@@ -676,6 +684,72 @@ class HeightField {
     const h01 = d[(iz + 1) * this.nx + ix];
     const h11 = d[(iz + 1) * this.nx + ix + 1];
     return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
+  }
+}
+
+/**
+ * Fine ground-height map rasterised from the visible ground meshes (land, paths,
+ * walks, kerbs, roads). The coarse `base` terrain sits ~0.8 m BELOW the road
+ * surface, so anything placed on `base` looks like it is wading through the road.
+ * Meshes are drawn in order, so later ones (roads) win where they overlap.
+ */
+class SurfaceField {
+  constructor(bounds, step = 2) {
+    this.step = step;
+    this.minX = bounds.minX;
+    this.minZ = bounds.minZ;
+    this.nx = Math.ceil((bounds.maxX - bounds.minX) / step) + 1;
+    this.nz = Math.ceil((bounds.maxZ - bounds.minZ) / step) + 1;
+    this.data = new Float32Array(this.nx * this.nz).fill(NaN);
+  }
+  addMesh(mesh) {
+    if (!mesh) return;
+    mesh.updateMatrixWorld(true);
+    const pos = mesh.geometry.attributes.position;
+    const idx = mesh.geometry.index;
+    const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3();
+    const count = idx ? idx.count : pos.count;
+    const get = (n) => (idx ? idx.getX(n) : n);
+    const { step, minX, minZ, nx, nz, data } = this;
+    for (let i = 0; i + 2 < count; i += 3) {
+      a.fromBufferAttribute(pos, get(i)).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, get(i + 1)).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, get(i + 2)).applyMatrix4(mesh.matrixWorld);
+      const x0 = Math.max(0, Math.floor((Math.min(a.x, b.x, c.x) - minX) / step));
+      const x1 = Math.min(nx - 1, Math.ceil((Math.max(a.x, b.x, c.x) - minX) / step));
+      const z0 = Math.max(0, Math.floor((Math.min(a.z, b.z, c.z) - minZ) / step));
+      const z1 = Math.min(nz - 1, Math.ceil((Math.max(a.z, b.z, c.z) - minZ) / step));
+      const den = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+      if (Math.abs(den) < 1e-9) continue;
+      for (let iz = z0; iz <= z1; iz += 1) {
+        const pz = minZ + iz * step;
+        for (let ix = x0; ix <= x1; ix += 1) {
+          const px = minX + ix * step;
+          const w0 = ((b.z - c.z) * (px - c.x) + (c.x - b.x) * (pz - c.z)) / den;
+          const w1 = ((c.z - a.z) * (px - c.x) + (a.x - c.x) * (pz - c.z)) / den;
+          const w2 = 1 - w0 - w1;
+          const e = -0.02;
+          if (w0 >= e && w1 >= e && w2 >= e) data[iz * nx + ix] = w0 * a.y + w1 * b.y + w2 * c.y;
+        }
+      }
+    }
+  }
+  /** Height at (x, z), or null where no surface mesh covers the point. */
+  at(x, z) {
+    const fx = (x - this.minX) / this.step;
+    const fz = (z - this.minZ) / this.step;
+    const ix = Math.floor(fx);
+    const iz = Math.floor(fz);
+    if (ix < 0 || iz < 0 || ix >= this.nx - 1 || iz >= this.nz - 1) return null;
+    const tx = fx - ix; const tz = fz - iz;
+    let sum = 0; let w = 0;
+    const d = this.data;
+    const add = (v, wt) => { if (v === v) { sum += v * wt; w += wt; } };   // v === v: skip NaN
+    add(d[iz * this.nx + ix], (1 - tx) * (1 - tz));
+    add(d[iz * this.nx + ix + 1], tx * (1 - tz));
+    add(d[(iz + 1) * this.nx + ix], (1 - tx) * tz);
+    add(d[(iz + 1) * this.nx + ix + 1], tx * tz);
+    return w > 0.05 ? sum / w : null;
   }
 }
 
@@ -1719,7 +1793,11 @@ async function loadModel() {
   };
 
   setStatus('Preparing terrain…', 'Sampling the ground so the car can follow the hills');
-  state.height = buildHeightField(state.base, state.bounds, 20);
+  const baseHeight = buildHeightField(state.base, state.bounds, 20);
+  const surface = new SurfaceField(state.bounds, 2);
+  for (const name of ['land', 'paths', 'walks', 'kerbs', 'roads']) surface.addMesh(model.getObjectByName(name));
+  // Everything that asks for the ground (player car, AI cars, cameras) goes through here.
+  state.height = { at: (x, z) => surface.at(x, z) ?? baseHeight.at(x, z), base: baseHeight, surface };
 
   setStatus('Mapping buildings…', 'Building a collision grid from roofs and water');
   state.solid = buildSolidGrid([state.roofs, state.water], state.bounds, 2);
