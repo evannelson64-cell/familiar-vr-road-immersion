@@ -7,7 +7,7 @@ ROOT="$PWD"
 [ -f .traffic_token ] || python3 -c 'import secrets;print(secrets.token_urlsafe(9))' > .traffic_token
 TOKEN="$(cat .traffic_token)"
 HOST="$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
-tailscale funnel --bg 8765 >/dev/null
+tailscale funnel --bg 8765   # first time: prints an approval link
 trap 'tailscale funnel --https=443 off >/dev/null 2>&1 || true' EXIT
 echo
 echo "Quest link (first time only; the page remembers it):"
