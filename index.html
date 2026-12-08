@@ -90,7 +90,7 @@
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
     <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard</div>
-    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers (push up/down for gas/brake) · <b>A</b> G29 / controllers · <b>Y</b> reseat · <b>B</b> reset</div>
+    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers (push up/down for gas/brake) · <b>A</b> G29 / controllers · <b>hold X + stick</b> align seat · <b>Y</b> reseat · <b>B</b> reset</div>
   </div>
   <div id="buttons" class="panel">
     <button id="btnDrive" class="primary">Drive</button>
@@ -657,10 +657,35 @@ const steeringWheel = new SteeringWheel(
   { rimRadius: 0.168 }
 );
 
+const SEAT_KEY = 'vrSeatOffset';
+const SEAT_LIMITS = { x: 1.2, y: 0.8, z: 1.2 };
+
+function loadSeatOffset() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SEAT_KEY));
+    if (o && ['x', 'y', 'z'].every((k) => Number.isFinite(o[k]))) {
+      return {
+        x: clamp(o.x, -SEAT_LIMITS.x, SEAT_LIMITS.x),
+        y: clamp(o.y, -SEAT_LIMITS.y, SEAT_LIMITS.y),
+        z: clamp(o.z, -SEAT_LIMITS.z, SEAT_LIMITS.z),
+      };
+    }
+  } catch (err) { /* ignore corrupt storage */ }
+  return { x: 0, y: 0, z: 0 };
+}
+
+function saveSeatOffset() {
+  try { localStorage.setItem(SEAT_KEY, JSON.stringify(vr.seat)); } catch (err) { /* ignore */ }
+}
+
 const vr = {
   grips: [],
   ghosts: { left: null, right: null },
   frame: null,
+  // Fine seat alignment so the virtual wheel can be lined up with a real G29.
+  // Metres, in cockpit space: +x right, +y up, -z toward the dashboard.
+  seat: loadSeatOffset(),
+  seatAdjusting: false,
   seated: false,
   presentingFrames: 0,
   lastControllers: null,
@@ -1326,6 +1351,13 @@ function drawSpeedScreen() {
   g.font = '700 19px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.textAlign = 'left'; g.textBaseline = 'middle';
   g.fillText(wheelUsed ? 'G29 WHEEL' : (renderer.xr.isPresenting ? 'CONTROLLERS' : 'KEYBOARD'), 34, 15);
+  if (vr.seatAdjusting) {
+    // Live readout while X is held: x (right), z (forward), y (up)
+    g.fillStyle = '#facc15';
+    g.font = '700 19px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+    g.textAlign = 'right';
+    g.fillText(`SEAT ${vr.seat.x.toFixed(2)} ${vr.seat.z.toFixed(2)} ${vr.seat.y.toFixed(2)}`, 480, 15);
+  }
   g.fillStyle = '#dce8f5';
   g.font = '700 64px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -1487,8 +1519,12 @@ function updateVrDriving(dt) {
   const controllers = readControllers(session.inputSources);
   vr.lastControllers = controllers;
 
-  // Y / left secondary re-seats the player if they moved after calibrating.
-  if (controllers.left.secondary && !vr.previousSecondary) recenterSeat();
+  // Y / left secondary re-seats the player and clears any seat trim.
+  if (controllers.left.secondary && !vr.previousSecondary) {
+    vr.seat.x = 0; vr.seat.y = 0; vr.seat.z = 0;
+    saveSeatOffset();
+    recenterSeat();
+  }
   vr.previousSecondary = controllers.left.secondary;
 
   // B / right secondary drops the car back at the spawn point.
@@ -1503,11 +1539,29 @@ function updateVrDriving(dt) {
   const hands = vr.seated ? handPositions() : {};
   vr.hands = hands;
 
+  // Seat alignment: hold X (left primary) and move the cockpit so the virtual
+  // wheel lines up with the real G29. Left stick = sideways / fore-aft, right
+  // stick up-down = height. The offset is saved, and Y resets it. It only
+  // applies while the wheel is driving, so controller hands-on-wheel keeps its
+  // original geometry.
+  vr.seatAdjusting = controllers.left.primary && wheelActive();
+  if (vr.seatAdjusting) {
+    const rate = 0.9;                       // metres per second at full stick
+    const sx = controllers.left.stickX;
+    const sy = controllers.left.stickY;
+    const hy = controllers.right.stickY;
+    if (Math.abs(sx) > 0.15) vr.seat.x = clamp(vr.seat.x + sx * rate * dt, -SEAT_LIMITS.x, SEAT_LIMITS.x);
+    if (Math.abs(sy) > 0.15) vr.seat.z = clamp(vr.seat.z + sy * rate * dt, -SEAT_LIMITS.z, SEAT_LIMITS.z);
+    if (Math.abs(hy) > 0.15) vr.seat.y = clamp(vr.seat.y - hy * rate * dt, -SEAT_LIMITS.y, SEAT_LIMITS.y);
+    saveSeatOffset();
+  }
+
   // The wheel is the primary control. A thumbstick remains as an accessibility
   // fallback only while no hand is holding the wheel.
-  const stick = Math.abs(controllers.right.stickX) > 0.12
-    ? -controllers.right.stickX
-    : (Math.abs(controllers.left.stickX) > 0.12 ? -controllers.left.stickX : 0);
+  const stick = vr.seatAdjusting ? 0
+    : (Math.abs(controllers.right.stickX) > 0.12
+      ? -controllers.right.stickX
+      : (Math.abs(controllers.left.stickX) > 0.12 ? -controllers.left.stickX : 0));
   const grips = { left: controllers.left.squeeze, right: controllers.right.squeeze };
   const frame = steeringWheel.update(dt, hands, car.speed, stick, grips);
   vr.frame = frame;
@@ -1531,7 +1585,7 @@ function updateVrDriving(dt) {
   let throttle = controllers.right.trigger;
   let brake = controllers.left.trigger;
   const stickY = controllers.right.stickY;
-  if (throttle < 0.05 && brake < 0.05 && Math.abs(stickY) > 0.35) {
+  if (!vr.seatAdjusting && throttle < 0.05 && brake < 0.05 && Math.abs(stickY) > 0.35) {
     const amount = Math.min(1, (Math.abs(stickY) - 0.35) / 0.55);
     if (stickY < 0) throttle = amount;
     else brake = amount;
@@ -2019,13 +2073,18 @@ async function setupXR() {
 // Animation
 // ---------------------------------------------------------------------------
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
+function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
 
   if (state.mode === 'drive') {
     gatherInput(dt);
     updateCar(dt);
     collideWithAiTraffic();
+    // Seat trim is only applied while the G29 drives, so the controllers keep
+    // their original hands-on-wheel geometry (and the cockpit is hidden on
+    // desktop, where the position is harmless).
+    if (wheelActive()) cockpit.position.set(vr.seat.x, vr.seat.y, vr.seat.z);
+    else cockpit.position.set(0, 0, 0);
     if (renderer.xr.isPresenting) {
       syncWorld();
     } else {
@@ -2041,7 +2100,8 @@ renderer.setAnimationLoop(() => {
 
   updateAiTraffic(dt);
   renderer.render(scene, camera);
-});
+}
+renderer.setAnimationLoop(tick);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -2068,7 +2128,7 @@ document.getElementById('btnPin').onclick = () => {
 
 // Small debug handle, useful for automated checks and future tuning.
 window.__familiar = {
-  car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput,
+  car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput, cockpit, tick,
   xrSources() {
     const session = renderer.xr.getSession?.();
     if (!session) return [];

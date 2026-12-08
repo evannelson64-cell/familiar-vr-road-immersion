@@ -64,9 +64,11 @@ wheel, and a live speed display on the dash.
 | Left trigger | Brake / reverse |
 | Left or right thumbstick ← / → | Steer (fallback when no hand is on the wheel) |
 | Right thumbstick ↑ / ↓ | Accelerate / brake (fallback when triggers are not used) |
-| `Y` (left controller) | Re-seat the cockpit around your current head position |
+| `Y` (left controller) | Re-seat around your head and clear the seat trim |
 | `B` (right controller) | Reset the car to the spawn point |
 | `A` (right controller) | Switch between the G29 wheel and the Quest controllers |
+| Hold `X` + left stick | Slide the seat sideways / fore-aft to line the virtual wheel up with the real G29 |
+| Hold `X` + right stick ↑ / ↓ | Raise / lower the seat |
 
 The thumbstick fallback means the car is still drivable while seated or if the
 wheel is hard to reach. The cockpit is built inside the viewer, so there is no
