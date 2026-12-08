@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""
+SUMO -> WebSocket bridge.
+
+Runs SUMO headless (via TraCI) and streams every simulated vehicle's pose to
+any connected browser at ~10 Hz.  The browser (index.html) renders these as AI
+traffic on top of the Ìlú world.
+
+Coordinate frame
+----------------
+SUMO here is a *cartesian* plain-XML network built from the Yorkville polylines:
+    sumo x = world east   (metres)
+    sumo y = world north  (metres)
+and the world is x = east, z = south, so the browser does:
+    worldX = sumoX - centerX
+    worldZ = -sumoY - centerZ
+    yaw    = -angleRad          (see index.html: forward = (-sin y, -cos y))
+
+Usage
+-----
+    bridgevenv/bin/python bridge/sumo_bridge.py \
+        --sumo deps/sumo/bin/sumo \
+        --config net/sumo.sumocfg \
+        --port 8765
+"""
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import secrets
+import sys
+
+import websockets
+
+try:
+    import traci
+    import traci.constants as tc
+except ImportError:  # pragma: no cover
+    traci = None
+
+
+CLIENTS = {}          # ws -> {"id": str, "pose": [x, z, yaw, speed] | None}
+TOKEN = None          # set from --token / TRAFFIC_TOKEN; None = no auth
+RADIUS = 500.0        # only stream cars this close to a player that sent a pose
+EGO_REMOVE = set()    # ego vehicle ids waiting for removal from SUMO
+EGO_IDS = set()
+
+
+def vehicle_subscriptions():
+    return [
+        tc.VAR_POSITION,
+        tc.VAR_ANGLE,
+        tc.VAR_SPEED,
+        tc.VAR_ROAD_ID,
+        tc.VAR_TYPE,
+    ]
+
+
+async def broadcast(payload):
+    """Send the state to each client, only the vehicles near that client's pose."""
+    if not CLIENTS:
+        return
+    sends = []
+    for ws, c in list(CLIENTS.items()):
+        pose = c["pose"]
+        if pose:
+            px, py = pose[0], -pose[1]          # viewer z (south) -> SUMO y (north)
+            vs = [v for v in payload["vehicles"]
+                  if math.hypot(v["x"] - px, v["y"] - py) < RADIUS]
+        else:
+            vs = payload["vehicles"]
+        msg = json.dumps({**payload, "n": len(vs), "vehicles": vs}, separators=(",", ":"))
+        sends.append(ws.send(msg))
+    await asyncio.gather(*sends, return_exceptions=True)
+
+
+async def handler(ws):
+    if TOKEN:
+        try:
+            hello = json.loads(await asyncio.wait_for(ws.recv(), 5))
+            if not secrets.compare_digest(str(hello.get("hello", "")), TOKEN):
+                await ws.close(4001, "bad token")
+                return
+        except Exception:
+            return
+    c = {"id": secrets.token_hex(3), "pose": None}
+    CLIENTS[ws] = c
+    print(f"[bridge] client connected ({len(CLIENTS)} total)")
+    try:
+        await ws.send(json.dumps({"type": "hello", "version": 1}))
+        async for msg in ws:
+            try:
+                p = json.loads(msg).get("p")
+            except Exception:
+                continue
+            if isinstance(p, list) and len(p) == 4 and all(isinstance(q, (int, float)) for q in p):
+                c["pose"] = p
+    finally:
+        CLIENTS.pop(ws, None)
+        EGO_REMOVE.add(f"ego_{c['id']}")
+        print(f"[bridge] client gone ({len(CLIENTS)} total)")
+
+
+def update_egos():
+    """Mirror each connected player into SUMO as an 'ego' vehicle so AI cars react to them."""
+    for eid in list(EGO_REMOVE):
+        if eid in EGO_IDS:
+            traci.vehicle.remove(eid)
+            EGO_IDS.discard(eid)
+        EGO_REMOVE.discard(eid)
+    live = set(traci.vehicle.getIDList())
+    for c in CLIENTS.values():
+        if not c["pose"]:
+            continue
+        x, z, yaw, spd = c["pose"]
+        eid = f"ego_{c['id']}"
+        if eid not in live:
+            if "ego" not in traci.vehicletype.getIDList():
+                traci.vehicletype.copy("DEFAULT_VEHTYPE", "ego")
+                traci.vehicletype.setLength("ego", 4.3)
+                traci.vehicletype.setWidth("ego", 1.9)
+            edge = next(e for e in traci.edge.getIDList() if not e.startswith(":"))
+            traci.route.add(f"r_{eid}", [edge])
+            traci.vehicle.add(eid, f"r_{eid}", typeID="ego")
+            traci.vehicle.setSpeedMode(eid, 0)
+            traci.vehicle.setLaneChangeMode(eid, 0)
+            EGO_IDS.add(eid)
+        # keepRoute=2: place at the exact x/y even when off the road network
+        traci.vehicle.moveToXY(eid, "", 0, x, -z, (-math.degrees(yaw)) % 360, keepRoute=2)
+        traci.vehicle.setSpeed(eid, max(0.0, spd))
+
+
+def start_sumo(args):
+    if traci is None:
+        print("[bridge] traci not importable", file=sys.stderr)
+        sys.exit(1)
+    cmd = [args.sumo, "-c", args.config, "--no-step-log", "true"]
+    if args.seed is not None:
+        cmd += ["--seed", str(args.seed)]
+    if args.step_length:
+        cmd += ["--step-length", str(args.step_length)]
+    print("[bridge] launching:", " ".join(cmd))
+    traci.start(cmd)
+
+
+async def simulate(args):
+    """Step SUMO and broadcast; pace to real time."""
+    loop = asyncio.get_running_loop()
+    step_len = float(args.step_length or 0.1)
+
+    # Warm up quickly so there is traffic the moment a client connects.
+    if args.warmup > 0:
+        target = float(args.warmup)
+        print(f"[bridge] warming up to t={target:.0f}s …")
+        while traci.simulation.getTime() < target:
+            traci.simulationStep()
+        print(f"[bridge] warm-up done: {len(traci.vehicle.getIDList())} vehicles")
+
+    while True:
+        t0 = loop.time()
+        update_egos()
+        traci.simulationStep()
+        sim_time = traci.simulation.getTime()
+
+        vehicles = []
+        for vid in traci.vehicle.getIDList():
+            if vid in EGO_IDS:
+                continue   # the player is drawn by the viewer itself
+            # subscribe lazily then read the cached results on later steps
+            x, y = traci.vehicle.getPosition(vid)
+            ang = traci.vehicle.getAngle(vid)
+            spd = traci.vehicle.getSpeed(vid)
+            vehicles.append({
+                "id": vid,
+                "x": round(x, 3),
+                "y": round(y, 3),
+                "a": round(ang, 2),
+                "v": round(spd, 3),
+                "e": traci.vehicle.getRoadID(vid),
+                "k": traci.vehicle.getTypeID(vid),
+            })
+
+        signals = []
+        try:
+            for tls in traci.trafficlight.getIDList():
+                signals.append({"id": tls, "s": traci.trafficlight.getRedYellowGreenState(tls)})
+        except Exception:
+            pass
+
+        await broadcast({
+            "type": "state",
+            "t": round(sim_time, 2),
+            "n": len(vehicles),
+            "vehicles": vehicles,
+            "signals": signals,
+        })
+
+        # Stop when SUMO has no more vehicles *and* the sim ended.
+        if args.stop_when_empty and traci.simulation.getMinExpectedNumber() == 0 and sim_time > 5:
+            print("[bridge] simulation empty; holding last frame")
+            await asyncio.sleep(1.0)
+            continue
+
+        elapsed = loop.time() - t0
+        await asyncio.sleep(max(0.0, step_len - elapsed))
+
+
+# ---------------------------------------------------------------------------
+# Mock mode: no SUMO needed. Drives fake cars along the real Yorkville
+# polylines so the browser integration (frame, orientation, HUD) can be tested
+# while the engine builds.
+# ---------------------------------------------------------------------------
+def load_mock_roads(sample_path, center, count):
+    data = json.load(open(sample_path))
+    roads = [r["points"] for r in data["roads"] if len(r.get("points", [])) >= 2]
+    cx, cz = center
+
+    def mid_dist(pts):
+        mx = sum(p[0] for p in pts) / len(pts)
+        mz = sum(p[1] for p in pts) / len(pts)
+        return math.hypot(mx - cx, mz - cz)
+
+    roads.sort(key=mid_dist)
+    return roads[: max(count * 2, count)]
+
+
+def polyline_point(pts, s):
+    rem = s
+    for k in range(len(pts) - 1):
+        ax, az = pts[k]
+        bx, bz = pts[k + 1]
+        seg = math.hypot(bx - ax, bz - az)
+        if rem <= seg or k == len(pts) - 2:
+            t = rem / seg if seg else 0.0
+            return (ax + (bx - ax) * t, az + (bz - az) * t,
+                    math.atan2(bx - ax, bz - az))
+        rem -= seg
+    return pts[-1][0], pts[-1][1], 0.0
+
+
+async def simulate_mock(args):
+    roads = load_mock_roads(args.sample, (-1708.0, 671.0), args.mock)
+    cars = []
+    for i in range(args.mock):
+        road = roads[i % len(roads)]
+        cars.append({"id": f"mock_{i}", "road": road, "s": (i * 37.0) % 200.0,
+                     "v": 6.0 + (i % 5)})
+    t = 0.0
+    dt = 0.1
+    while True:
+        t += dt
+        vehicles = []
+        for car in cars:
+            pts = car["road"]
+            total = sum(math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1])
+                        for k in range(len(pts) - 1))
+            car["s"] = (car["s"] + car["v"] * dt) % max(total, 1.0)
+            x, z, yaw = polyline_point(pts, car["s"])
+            # world heading forward = (sin, cos); SUMO angle is clockwise from
+            # north, and world z is south, so angle = 180 - degrees(yaw).
+            ang = (180.0 - math.degrees(yaw)) % 360.0
+            vehicles.append({"id": car["id"], "x": round(x, 3), "y": round(-z, 3),
+                             "a": round(ang, 2), "v": car["v"], "e": "mock", "k": "mock"})
+        await broadcast({"type": "state", "t": round(t, 2), "n": len(vehicles),
+                         "vehicles": vehicles, "signals": []})
+        await asyncio.sleep(dt)
+
+
+async def main_async(args):
+    if args.mock:
+        print(f"[bridge] MOCK mode: {args.mock} fake vehicles, no SUMO")
+        server = await websockets.serve(handler, args.host, args.port, max_size=None)
+        print(f"[bridge] websocket listening on ws://{args.host}:{args.port}")
+        try:
+            await simulate_mock(args)
+        finally:
+            server.close()
+            await server.wait_closed()
+        return
+    start_sumo(args)
+    server = await websockets.serve(handler, args.host, args.port, max_size=None)
+    print(f"[bridge] websocket listening on ws://{args.host}:{args.port}")
+    try:
+        await simulate(args)
+    finally:
+        server.close()
+        await server.wait_closed()
+        try:
+            traci.close()
+        except Exception:
+            pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sumo", default=os.environ.get(
+        "SUMO_BIN", "/Volumes/Untitled/sumo_work/deps/sumo/bin/sumo"))
+    ap.add_argument("--config", default=os.environ.get(
+        "SUMO_CONFIG", "/Volumes/Untitled/sumo_work/net/sumo.sumocfg"))
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="use 0.0.0.0 only for LAN testing; tunnels connect via localhost")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--step-length", type=float, default=0.1)
+    ap.add_argument("--warmup", type=float, default=120.0,
+                    help="fast-forward this many sim seconds before streaming")
+    ap.add_argument("--stop-when-empty", action="store_true")
+    ap.add_argument("--mock", type=int, default=0,
+                    help="run N fake vehicles without SUMO (integration testing)")
+    ap.add_argument("--sample", default=os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yorkville_sample.json"))
+    ap.add_argument("--token", default=os.environ.get("TRAFFIC_TOKEN"),
+                    help="require clients to send {\"hello\": TOKEN} first")
+    args = ap.parse_args()
+    global TOKEN
+    TOKEN = args.token
+    try:
+        asyncio.run(main_async(args))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

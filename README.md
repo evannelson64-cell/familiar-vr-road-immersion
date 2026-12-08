@@ -272,3 +272,16 @@ plain `ws://localhost` server, so live traffic requires the local server.
 - Elevation: Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus DS 2014–2018.
 - Land cover: ESA WorldCover 2021 (CC BY 4.0), contains modified Copernicus Sentinel data.
 - Tree heights: Meta Data for Good, Global Canopy Height Map v2 (DINOv3), CC BY 4.0.
+
+## Live traffic with a token (Tailscale Funnel)
+
+`traffic/sumo_bridge.py` is the bridge from `sumo_work/bridge`, now in the repo with
+three additions: `--token` (clients must send `{"hello": TOKEN}` first), a player
+**ego vehicle** (the viewer sends its pose at 10 Hz so AI cars brake for you), and
+per-player filtering (only cars within 500 m are streamed). Run `./run_traffic.sh`:
+it starts the Funnel, the bridge, and prints a single Quest link containing
+`?bridge=wss://<host>&token=<token>`. The page stores both in `localStorage` and
+removes them from the address bar, so the plain GitHub Pages bookmark works after
+the first visit. Needs a Python venv with `websockets` and `traci`
+(`.venv-traffic`, gitignored) and the external drive mounted. The Quest does not
+need Tailscale installed.
