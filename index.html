@@ -126,6 +126,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { initTraffic } from './traffic_client.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 
@@ -206,6 +207,7 @@ const state = {
   water: null,
   sidecar: null,
   center: new THREE.Vector3(),
+  offset: { x: 0, z: 0 },   // model bbox centre; viewer = sidecar/SUMO coords - offset
   size: 1600,
   bounds: null,
   height: null,
@@ -1460,6 +1462,7 @@ async function loadModel() {
   const center = box.getCenter(new THREE.Vector3());
   const sizeV = box.getSize(new THREE.Vector3());
   state.center.set(0, center.y, 0);
+  state.offset = { x: center.x, z: center.z };
   state.size = Math.max(sizeV.x, sizeV.z);
 
   model.position.set(-center.x, 0, -center.z);
@@ -1638,6 +1641,15 @@ async function setupXR() {
 }
 
 // ---------------------------------------------------------------------------
+// Live traffic (SUMO bridge over WSS) - see traffic/README.md
+// ---------------------------------------------------------------------------
+const trafficHud = document.createElement('div');
+trafficHud.style.cssText = 'position:fixed;left:12px;bottom:12px;font:12px system-ui;color:#fff;background:#0008;padding:4px 8px;border-radius:6px;pointer-events:none';
+trafficHud.hidden = true;
+document.body.appendChild(trafficHud);
+const traffic = initTraffic({ THREE, scene: world, state, car, hud: (t) => { trafficHud.textContent = t; trafficHud.hidden = false; } });
+
+// ---------------------------------------------------------------------------
 // Animation
 // ---------------------------------------------------------------------------
 const clock = new THREE.Clock();
@@ -1647,6 +1659,7 @@ renderer.setAnimationLoop(() => {
   if (state.mode === 'drive') {
     gatherInput(dt);
     updateCar(dt);
+    traffic.collide();
     if (renderer.xr.isPresenting) {
       syncWorld();
     } else {
@@ -1660,6 +1673,7 @@ renderer.setAnimationLoop(() => {
     controls.update();
   }
 
+  traffic.update();
   renderer.render(scene, camera);
 });
 
