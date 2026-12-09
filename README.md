@@ -5,9 +5,13 @@ A browser-based 3D sample of a neighborhood in **Yorkville, Illinois**, built wi
 data. The public build omits the exact street address and the Esri comparison
 image; the map itself is centered on the same neighborhood.
 
-Version **v0.2.0** adds a drive mode and an immersive Meta Quest cockpit on top of
-the original viewer, and expands the map from 800 m × 800 m to **1600 m × 1600 m**
-(4× the area).
+Version **v0.3.1** adds lane markings painted from the OSM road data and makes
+the cockpit wheel turn by exactly the G29's physical angle. It builds on
+**v0.3.0**, which added Logitech G29 driving in VR, an A/G toggle back to the
+Quest controllers and keyboard, and a 6DOF seat trim that lines the virtual wheel
+up with the physical one. v0.2.0 added drive mode and an immersive Meta Quest
+cockpit and expanded the map from 800 m × 800 m to **1600 m × 1600 m** (4× the
+area).
 
 ## Open the preview
 
@@ -88,6 +92,14 @@ automatically.
 - **Toggle:** `A` on the right Quest controller inside VR, or `G` on the
   desktop, switches back and forth between the G29 and the normal controls.
   Pressing `A` again returns to the wheel.
+- **Virtual wheel:** while the G29 is driving, the cockpit wheel turns by exactly
+  the physical wheel's angle over its **900° lock-to-lock** range, so straight
+  ahead is straight up and full lock matches your hands. The Quest hands-on-wheel
+  mode keeps its smaller 270° lock, so controller arms stay comfortable.
+- **Seat trim:** hold `X` on the left controller plus the left stick to slide the
+  seat sideways/fore-aft and the right stick up/down until the virtual wheel sits
+  where the real G29 is. `Y` clears the trim. The offset is saved in
+  `localStorage` and only applies while the G29 is driving.
 - **Dash badge:** the cockpit speed display shows `G29 WHEEL`,
   `CONTROLLERS` or `KEYBOARD` so you always know which input is driving.
 - **Test / calibrate:** `traffic/wheel_test.py` opens a guided full-screen
@@ -143,6 +155,11 @@ Requires a venv with `pygame`, `websockets` and SUMO's `traci` on
 
 The current model contains **542 buildings**, **365 roads**, **7,865 trees**, and
 **397,131 triangles** across 12 meshes.
+
+The viewer also paints lane markings directly from the sidecar's OSM polylines:
+dashed yellow centre lines and solid white edge lines on **residential** and
+**tertiary** streets, draped over the sampled ground so they follow hills.
+Driveways, parking aisles and trails (`service`) stay plain.
 
 ## Rebuilding
 
@@ -232,6 +249,16 @@ a shadow-casting directional light (the GLB then uses lit materials instead of
 `KHR_materials_unlit`).
 
 ## Repo notes
+
+Each working milestone is an annotated git tag, so it can always be restored:
+
+```bash
+git tag -n                 # list checkpoints
+git reset --hard v0.3.1    # return the working tree to that checkpoint
+```
+
+`v0.3.1` adds lane markings and the exact G29 wheel angle; `v0.3.0` is the
+G29-in-VR build without markings; `v0.2.0` is the first driving/VR build.
 
 The public build omits the exact street address and the Esri satellite comparison
 image. The model still contains the same neighborhood geometry; keep the credits

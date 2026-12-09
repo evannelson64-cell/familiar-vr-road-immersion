@@ -240,6 +240,10 @@ function resolveBridgeUrl() {
 // thumbsticks/keyboard while its data is fresh. Press G to switch it on or off.
 const wheelIn = { steer: 0, throttle: 0, brake: 0, btn: 0, t: -1e9, enabled: true };
 const wheelActive = () => wheelIn.enabled && performance.now() - wheelIn.t < 600;
+// A real G29 is 900° lock-to-lock, so full lock is ±450°. The virtual cockpit
+// wheel uses this while the G29 drives; the Quest hands-on-wheel keeps its own
+// smaller 270° lock so controller arms stay comfortable.
+const G29_HALF_LOCK = Math.PI * 2.5;
 
 /**
  * Switch between the G29 (when it is connected) and the controllers/keyboard.
@@ -1621,9 +1625,9 @@ function gatherInput(dt = 1 / 60) {
     input.brake = THREE.MathUtils.clamp(wheelIn.brake, 0, 1);
     input.handbrake = keys.has('Space');
     if (vrFrame) {
-      // Turn the virtual wheel to match the real one.
+      // Turn the virtual wheel by exactly the G29's angle (900° lock-to-lock).
       vrFrame.steer = input.steer;
-      vrFrame.wheelAngle = input.steer * steeringWheel.halfLock;
+      vrFrame.wheelAngle = input.steer * G29_HALF_LOCK;
       vrFrame.wheelDriving = true;
     }
     return;
@@ -1844,6 +1848,137 @@ function updateChaseCamera(dt) {
   camera.lookAt(chaseLook);
 }
 
+/**
+ * Paint lane markings from the OSM road centre lines: a dashed yellow centre
+ * line on two-way residential/tertiary streets, with solid white edge lines
+ * just inside the kerb. Driveways and parking aisles (`service`) stay plain.
+ * Vertices sample the ground, so the lines drape over hills instead of
+ * floating or sinking.
+ */
+function addRoadMarkings(sidecar, offset, heightAt, parent) {
+  const roads = sidecar?.roads;
+  if (!roads?.length || !parent) return null;
+
+  const STEP = 2.5;          // metres between samples, so lines follow the ground
+  const LIFT = 0.06;         // sit just above the asphalt to beat z-fighting
+  const EDGE_INSET = 0.45;   // keep the white line inside the kerb
+  const EDGE_W = 0.12;
+  const CENTRE_W = 0.14;
+  const DASH_ON = 3.0;
+  const DASH_OFF = 6.0;
+  const PERIOD = DASH_ON + DASH_OFF;
+
+  const white = [];
+  const yellow = [];
+
+  const pushQuad = (arr, a, b, c, d) => {
+    arr.push(...a, ...b, ...c, ...a, ...c, ...d);
+  };
+
+  for (const road of roads) {
+    if (road.class === 'service') continue;        // driveways, aisles, trails
+    if (road.oneway) continue;                     // centre line only makes sense two-way
+    const pts = road.points;
+    if (!pts || pts.length < 2) continue;
+
+    // Resample each polyline so the short pieces can follow the terrain.
+    const worldPts = [];
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-6) continue;
+      const n = Math.max(1, Math.ceil(len / STEP));
+      for (let k = 0; k < n; k += 1) {
+        const t = k / n;
+        worldPts.push([ax + dx * t - offset.x, az + dz * t - offset.z]);
+      }
+    }
+    const last = pts[pts.length - 1];
+    worldPts.push([last[0] - offset.x, last[1] - offset.z]);
+    if (worldPts.length < 2) continue;
+
+    // Left-hand normal for a segment. Using the segment's own tangent keeps
+    // every quad a constant width; a smoothed normal stretches marks at bends.
+    const segNormal = (p0, p1) => {
+      const dx = p1[0] - p0[0];
+      const dz = p1[1] - p0[1];
+      const l = Math.hypot(dx, dz) || 1;
+      return [-dz / l, dx / l];
+    };
+
+    const halfWidth = (road.width || 7) / 2;
+    const edgeOffset = Math.max(0.5, halfWidth - EDGE_INSET);
+
+    const addRibbon = (arr, lateral, width) => {
+      const hw = width / 2;
+      for (let i = 0; i + 1 < worldPts.length; i += 1) {
+        const p0 = worldPts[i];
+        const p1 = worldPts[i + 1];
+        const n = segNormal(p0, p1);
+        const a = [p0[0] + n[0] * (lateral + hw), 0, p0[1] + n[1] * (lateral + hw)];
+        const b = [p0[0] + n[0] * (lateral - hw), 0, p0[1] + n[1] * (lateral - hw)];
+        const c = [p1[0] + n[0] * (lateral - hw), 0, p1[1] + n[1] * (lateral - hw)];
+        const d = [p1[0] + n[0] * (lateral + hw), 0, p1[1] + n[1] * (lateral + hw)];
+        for (const v of [a, b, c, d]) v[1] = heightAt(v[0], v[2]) + LIFT;
+        pushQuad(arr, a, b, c, d);
+      }
+    };
+
+    addRibbon(white, -edgeOffset, EDGE_W);
+    addRibbon(white, edgeOffset, EDGE_W);
+
+    // Dashed centre line, phase carried along the whole road.
+    let dist = 0;
+    const hw = CENTRE_W / 2;
+    for (let i = 0; i + 1 < worldPts.length; i += 1) {
+      const p0 = worldPts[i];
+      const p1 = worldPts[i + 1];
+      const segLen = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+      const phase = (dist + segLen / 2) % PERIOD;
+      if (phase < DASH_ON) {
+        const n = segNormal(p0, p1);
+        const a = [p0[0] + n[0] * hw, 0, p0[1] + n[1] * hw];
+        const b = [p0[0] - n[0] * hw, 0, p0[1] - n[1] * hw];
+        const c = [p1[0] - n[0] * hw, 0, p1[1] - n[1] * hw];
+        const d = [p1[0] + n[0] * hw, 0, p1[1] + n[1] * hw];
+        for (const v of [a, b, c, d]) v[1] = heightAt(v[0], v[2]) + LIFT;
+        pushQuad(yellow, a, b, c, d);
+      }
+      dist += segLen;
+    }
+  }
+
+  const makeMesh = (positions, color) => {
+    if (!positions.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = false;
+    return mesh;
+  };
+
+  const group = new THREE.Group();
+  group.name = 'road-markings';
+  const edges = makeMesh(white, 0xf1f1ee);
+  const centre = makeMesh(yellow, 0xe7c14b);
+  if (edges) group.add(edges);
+  if (centre) group.add(centre);
+  parent.add(group);
+  return group;
+}
+
 // ---------------------------------------------------------------------------
 // Load
 // ---------------------------------------------------------------------------
@@ -1904,6 +2039,9 @@ async function loadModel() {
   for (const name of ['land', 'paths', 'walks', 'kerbs', 'roads']) surface.addMesh(model.getObjectByName(name));
   // Everything that asks for the ground (player car, AI cars, cameras) goes through here.
   state.height = { at: (x, z) => surface.at(x, z) ?? baseHeight.at(x, z), base: baseHeight, surface };
+
+  // Lane markings ride on the sampled surface, so they need the height field.
+  state.markings = addRoadMarkings(sidecar, state.offset, state.height.at, world);
 
   setStatus('Mapping buildings…', 'Building a collision grid from roofs and water');
   state.solid = buildSolidGrid([state.roofs, state.water], state.bounds, 2);
