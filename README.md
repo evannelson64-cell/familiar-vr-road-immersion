@@ -5,13 +5,16 @@ A browser-based 3D sample of a neighborhood in **Yorkville, Illinois**, built wi
 data. The public build omits the exact street address and the Esri comparison
 image; the map itself is centered on the same neighborhood.
 
-Version **v0.3.1** adds lane markings painted from the OSM road data and makes
-the cockpit wheel turn by exactly the G29's physical angle. It builds on
-**v0.3.0**, which added Logitech G29 driving in VR, an A/G toggle back to the
-Quest controllers and keyboard, and a 6DOF seat trim that lines the virtual wheel
-up with the physical one. v0.2.0 added drive mode and an immersive Meta Quest
-cockpit and expanded the map from 800 m × 800 m to **1600 m × 1600 m** (4× the
-area).
+Version **v0.4.0** replaces the blocky car and cockpit with detailed CC0
+models: a modern electric hatchback outside and a charcoal cabin inside, complete
+with a steering wheel that turns with the G29 and a live speed screen on its
+centre touchscreen. It builds on **v0.3.1**, which added lane markings painted
+from the OSM road data and made the cockpit wheel turn by exactly the G29's
+physical angle; **v0.3.0**, which added Logitech G29 driving in VR, an A/G toggle
+back to the Quest controllers and keyboard, and a 6DOF seat trim that lines the
+virtual wheel up with the physical one; and **v0.2.0**, which added drive mode
+and an immersive Meta Quest cockpit and expanded the map from 800 m × 800 m to
+**1600 m × 1600 m** (4× the area).
 
 ## Open the preview
 
@@ -145,6 +148,9 @@ Requires a venv with `pygame`, `websockets` and SUMO's `traci` on
 | `yorkville_sample.glb` | The model: 31 MB, glTF 2.0 binary |
 | `yorkville_sample.json` | Sidecar: origin, road names, 7,865 tree positions |
 | `index.html` | Custom three.js viewer: orbit presets, driving, WebXR cockpit |
+| `assets/car/electric-car-clean.glb` | Detailed CC0 electric hatchback used in drive/VR mode (16,970 tris) |
+| `assets/car/modern-car-interior-charcoal.glb` | Detailed CC0 cabin with steering wheel and dash (VR only) |
+| `assets/car/preview.html` | Stand-alone model viewer for checking the car and cabin assets |
 | `preview-final.png` | Overview screenshot |
 | `preview-top.png`, `preview-street.png` | Other desktop presets |
 | `preview-drive.png` | Desktop chase-camera driving |
@@ -160,6 +166,31 @@ The viewer also paints lane markings directly from the sidecar's OSM polylines:
 dashed yellow centre lines and solid white edge lines on **residential** and
 **tertiary** streets, draped over the sampled ground so they follow hills.
 Driveways, parking aisles and trails (`service`) stay plain.
+
+### Detailed car and cabin
+
+Drive mode and the VR cockpit use two free **CC0** models from
+[Grab3D](https://grab3d.com/), so no attribution is required (the licences are
+still kept beside the files):
+
+- **Exterior** — `electric-car.glb`, a light-blue electric hatchback
+  (17,770 tris). The copy actually loaded is `electric-car-clean.glb`: the
+  source ships with a crude pale placeholder cabin (floating seat and headliner
+  slabs visible through the glass), and `clean_car.py` removes those 36
+  components / 800 tris. Every body panel, lamp, wheel and window is untouched.
+  The model is rotated to face the sim's forward axis, scaled to ≈4.3 m long and
+  its tyres dropped onto the road. Its four wheels are reparented into steer and
+  spin pivots so they turn and roll with the physics.
+- **Interior** — `modern-car-interior-light.glb` (20,470 tris, 1K textures) is
+  recoloured lavender→charcoal into `modern-car-interior-charcoal.glb` by
+  `recolor_interior.py`. The cabin is VR-only and replaces the procedural
+  dashboard; its steering wheel tracks the G29 angle, a red 12 o'clock marker
+  keeps the angle readable, and the cockpit speed display is drawn onto the
+  model's centre touchscreen.
+
+Both loads are best-effort: if either file is missing, the original procedural
+car and cockpit stay in place so the simulator is always drivable.
+`assets/car/preview.html` shows both models side by side for inspection.
 
 ## Rebuilding
 
@@ -254,11 +285,12 @@ Each working milestone is an annotated git tag, so it can always be restored:
 
 ```bash
 git tag -n                 # list checkpoints
-git reset --hard v0.3.1    # return the working tree to that checkpoint
+git reset --hard v0.4.0    # return the working tree to that checkpoint
 ```
 
-`v0.3.1` adds lane markings and the exact G29 wheel angle; `v0.3.0` is the
-G29-in-VR build without markings; `v0.2.0` is the first driving/VR build.
+`v0.4.0` adds the detailed car and cabin; `v0.3.1` adds lane markings and the
+exact G29 wheel angle; `v0.3.0` is the G29-in-VR build without markings;
+`v0.2.0` is the first driving/VR build.
 
 The public build omits the exact street address and the Esri satellite comparison
 image. The model still contains the same neighborhood geometry; keep the credits
@@ -324,6 +356,10 @@ plain `ws://localhost` server, so live traffic requires the local server.
 - Elevation: Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus DS 2014–2018.
 - Land cover: ESA WorldCover 2021 (CC BY 4.0), contains modified Copernicus Sentinel data.
 - Tree heights: Meta Data for Good, Global Canopy Height Map v2 (DINOv3), CC BY 4.0.
+- Car and cabin models: [Grab3D](https://grab3d.com/), CC0 1.0 (see
+  `assets/car/LICENSE-car.txt` and `LICENSE-interior.txt`). The imported models
+  were geometry-scaled/rotated and, for the cabin, texture-recoloured; the
+  exterior's placeholder interior was removed.
 
 ## Live traffic with a token (Tailscale Funnel)
 

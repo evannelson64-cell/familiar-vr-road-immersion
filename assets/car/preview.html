@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Car asset preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1f24; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 12px; top: 12px; color: #cfd6dd; font: 13px/1.5 ui-monospace, monospace; background: #0009; padding: 10px 12px; border-radius: 8px; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hud">drag orbit · wheel zoom · right-drag pan</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1b1f24);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 200);
+camera.position.set(7.5, 4.2, 10);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.7, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x333844, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.4);
+sun.position.set(5, 9, 4);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x9fc4ff, 0.7);
+fill.position.set(-6, 3, -5);
+scene.add(fill);
+
+const grid = new THREE.GridHelper(16, 16, 0x4b5560, 0x2c343c);
+scene.add(grid);
+scene.add(new THREE.AxesHelper(1.5));
+
+function label(text, x, y, z) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cfd6dd'; g.font = '28px ui-monospace, monospace';
+  g.fillText(text, 4, 42);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  spr.scale.set(1.6, 0.4, 1);
+  spr.position.set(x, y, z);
+  scene.add(spr);
+}
+
+const loader = new GLTFLoader();
+window.__preview = { loaded: 0, reports: {}, roots: {}, camera, controls, scene, THREE };
+const isName = (n, s) => (n.name ?? '').toLowerCase().includes(s);
+function report(gltf, tag, box) {
+  let tris = 0;
+  const names = [];
+  gltf.scene.traverse(o => {
+    if (o.isMesh) {
+      names.push(o.name);
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+    }
+  });
+  const s = box.getSize(new THREE.Vector3());
+  window.__preview.reports[tag] = { tris: Math.round(tris), size: s.toArray().map(v => +v.toFixed(3)), names };
+  window.__preview.loaded += 1;
+  console.log(tag, 'tris', Math.round(tris), 'size', s.toArray().map(v => +v.toFixed(3)), 'names', names);
+}
+
+function place(gltf, x, rotY = 0) {
+  const root = gltf.scene;
+  root.rotation.y = rotY;
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const c = box.getCenter(new THREE.Vector3());
+  // Drop it onto the grid and centre it on its own footprint.
+  root.position.x += x - c.x;
+  root.position.z -= c.z;
+  root.position.y -= box.min.y;
+  root.updateMatrixWorld(true);
+  scene.add(root);
+  return root;
+}
+
+loader.load('electric-car-clean.glb', (gltf) => {
+  const root = place(gltf, 0);
+  window.__preview.roots.electric = root;
+  const box = new THREE.Box3().setFromObject(root);
+  report(gltf, 'electric-car', box);
+  label('electric-car (exterior)', 0, box.max.y + 0.4, 0);
+});
+
+loader.load('modern-car-interior-charcoal.glb', (gltf) => {
+  const root = place(gltf, 3.4);
+  window.__preview.roots.interior = root;
+  const box = new THREE.Box3().setFromObject(root);
+  report(gltf, 'interior', box);
+  label('modern-car-interior-charcoal', 3.4, box.max.y + 0.4, 0);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

@@ -1137,6 +1137,11 @@ scene.add(carRoot);
 
 const wheelPivots = [];
 const wheelSpins = [];
+let wheelRadius = 0.36;
+
+// The procedural car stays as a fallback until the detailed GLB is ready.
+const proceduralCar = new THREE.Group();
+carVisual.add(proceduralCar);
 
 function makeCar() {
   const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2f6f9e, roughness: 0.55, metalness: 0.15 });
@@ -1157,14 +1162,13 @@ function makeCar() {
   roof.position.set(0, 1.43, 0.2);
   const bonnet = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.06, 1.3), bodyMat);
   bonnet.position.set(0, 0.95, -1.45);
-  carVisual.add(body, nose, cabin, roof, bonnet);
-
+  proceduralCar.add(body, nose, cabin, roof, bonnet);
   for (const x of [-0.62, 0.62]) {
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.06), lightMat);
     lamp.position.set(x, 0.7, -2.16);
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.11, 0.06), tailMat);
     tail.position.set(x, 0.7, 2.16);
-    carVisual.add(lamp, tail);
+    proceduralCar.add(lamp, tail);
   }
 
   const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 14);
@@ -1185,7 +1189,7 @@ function makeCar() {
     hub.rotation.z = Math.PI / 2;
     spin.add(tyre, hub);
     pivot.add(spin);
-    carVisual.add(pivot);
+    proceduralCar.add(pivot);
     if (front) wheelPivots.push(pivot);
     wheelSpins.push(spin);
   }
@@ -1208,6 +1212,9 @@ const cockpit = new THREE.Group();
 cockpit.visible = false;
 rig.add(cockpit);
 const cockpitWheel = new THREE.Group();
+const proceduralCockpit = new THREE.Group();
+proceduralCockpit.name = 'proceduralCockpit';
+cockpit.add(proceduralCockpit);
 
 /** A simple virtual hand whose fingers curl with the lower grip. */
 function createGhostHand() {
@@ -1266,7 +1273,7 @@ function makeCockpit() {
   // Driver seating: a standard driver position slightly behind the wheel.
   const driverSeat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), shellMat);
   driverSeat.position.set(-0.34, 0.4, 0.2);
-  cockpit.add(driverSeat);
+  proceduralCockpit.add(driverSeat);
 
   // A-pillars and a slim roof edge keep the cab readable without swallowing
   // the periphery of the view.
@@ -1274,11 +1281,11 @@ function makeCockpit() {
     const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.78, 0.14), shellMat);
     pillar.position.set(side * 0.74, 1.3, -1.02);
     pillar.rotation.x = -0.22;
-    cockpit.add(pillar);
+    proceduralCockpit.add(pillar);
 
     const sill = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.95), shellMat);
     sill.position.set(side * 0.86, 0.93, -0.1);
-    cockpit.add(sill);
+    proceduralCockpit.add(sill);
   }
 
   const header = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.085, 0.12), headlinerMat);
@@ -1323,11 +1330,11 @@ function makeCockpit() {
 
   // Speed display, set into the binnacle directly ahead of the driver.
   const canvas = document.createElement('canvas');
-  canvas.width = 512; canvas.height = 128;
+  canvas.width = 512; canvas.height = 256;
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.26, 0.065),
+    new THREE.PlaneGeometry(0.26, 0.13),
     new THREE.MeshBasicMaterial({ map: tex, transparent: false })
   );
   screen.position.set(-0.34, 0.955, -0.775);
@@ -1335,44 +1342,179 @@ function makeCockpit() {
 
   vr.ghosts.left = createGhostHand();
   vr.ghosts.right = createGhostHand();
-  cockpit.add(
+  proceduralCockpit.add(
     dashboard, dashTrim, cowl, tunnel, binnacle,
-    header, roof, bonnet, nose, cockpitWheel, screen,
-    vr.ghosts.left, vr.ghosts.right
+    header, roof, bonnet, nose, cockpitWheel
   );
-  cockpit.userData = { canvas, tex, screen, wheelMat };
+  cockpit.add(screen, vr.ghosts.left, vr.ghosts.right);
+  cockpit.userData = { canvas, tex, screen, wheelMat, procedural: proceduralCockpit };
 }
 makeCockpit();
+
+// ---------------------------------------------------------------------------
+// Detailed car and cabin (CC0 assets from Grab3D, see assets/car/LICENSE-*).
+// Both loads are best-effort: the procedural car/cockpit stays if a file is
+// missing, so the simulator always remains drivable.
+// ---------------------------------------------------------------------------
+const CAR_MODEL_SCALE = 0.949;
+const assetLoader = new GLTFLoader();
+const cabinWheelAxis = new THREE.Vector3(0, -0.4102, 0.912).normalize();
+let cabinWheel = null;
+const cabinWheelMaterials = [];
+
+assetLoader.load('assets/car/electric-car-clean.glb', (gltf) => {
+  const model = gltf.scene;
+  model.rotation.y = Math.PI;
+  model.scale.setScalar(CAR_MODEL_SCALE);
+  model.updateMatrixWorld(true);
+
+  // Centre in carVisual space and put the tyres on y = 0.
+  const box = new THREE.Box3().setFromObject(model);
+  const centre = box.getCenter(new THREE.Vector3());
+  model.position.x -= centre.x;
+  model.position.z -= centre.z;
+  model.position.y -= box.min.y;
+  model.updateMatrixWorld(true);
+
+  carVisual.add(model);
+  carVisual.updateMatrixWorld(true);
+
+  // Pull the four wheel nodes out of the shell so the front pair can steer and
+  // all four can spin. attach() keeps their world pose.
+  const wheelNames = {
+    fl: 'electric-car_wheel_fl',
+    fr: 'electric-car_wheel_fr',
+    rl: 'electric-car_wheel_rl',
+    rr: 'electric-car_wheel_rr',
+  };
+  const pivots = [];
+  const spins = [];
+  const point = new THREE.Vector3();
+  for (const [key, name] of Object.entries(wheelNames)) {
+    const node = model.getObjectByName(name);
+    if (!node) continue;
+    node.getWorldPosition(point);
+    carVisual.worldToLocal(point);
+    const pivot = new THREE.Group();
+    pivot.position.copy(point);
+    carVisual.add(pivot);
+    pivot.attach(node);
+    if (key === 'fl' || key === 'fr') pivots.push(pivot);
+    spins.push(node);
+  }
+
+  if (spins.length !== 4) {
+    model.removeFromParent();
+    console.warn('Detailed car wheels missing; keeping the procedural car.');
+    return;
+  }
+
+  model.traverse((child) => {
+    if (child.isMesh) child.frustumCulled = false;
+  });
+  wheelPivots.length = 0;
+  wheelSpins.length = 0;
+  wheelPivots.push(...pivots);
+  wheelSpins.push(...spins);
+  wheelRadius = 0.35 * CAR_MODEL_SCALE;
+  proceduralCar.visible = false;
+  console.log('Detailed car ready', box.getSize(new THREE.Vector3()).toArray());
+}, undefined, (error) => {
+  console.warn('Detailed car failed to load; keeping the procedural car.', error);
+});
+
+assetLoader.load('assets/car/modern-car-interior-charcoal.glb', (gltf) => {
+  const cabin = gltf.scene;
+  cabin.rotation.y = Math.PI;
+  cabin.position.set(0.03, 0.20, -0.006);
+
+  const wheel = cabin.getObjectByName('modern-car-interior_steering_wheel');
+  if (wheel) {
+    wheel.traverse((child) => {
+      if (!child.isMesh) return;
+      child.material = child.material.clone();
+      cabinWheelMaterials.push(child.material);
+    });
+    // A red 12 o'clock mark keeps the wheel angle readable, like the old rim.
+    const marker = new THREE.Mesh(
+      new THREE.BoxGeometry(0.03, 0.028, 0.012),
+      new THREE.MeshBasicMaterial({ color: 0xe0463c })
+    );
+    const rimUp = new THREE.Vector3(0, 0.912, 0.4102).normalize();
+    marker.position.copy(rimUp).multiplyScalar(0.155).addScaledVector(cabinWheelAxis, -0.03);
+    marker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), cabinWheelAxis);
+    wheel.add(marker);
+    cabinWheel = wheel;
+  }
+
+  cabin.traverse((child) => {
+    if (child.isMesh) child.frustumCulled = false;
+  });
+  cockpit.add(cabin);
+  proceduralCockpit.visible = false;
+
+  // The asset is a cutaway, so add a dark headliner for a closed cockpit.
+  const headliner = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 0.05, 1.2),
+    new THREE.MeshStandardMaterial({ color: 0x242b2f, roughness: 0.9 })
+  );
+  headliner.position.set(0.03, 1.60, -0.45);
+  cockpit.add(headliner);
+
+  // Put the live speed display over the model's wide centre touchscreen.
+  const screen = cockpit.userData.screen;
+  screen.geometry.dispose();
+  screen.geometry = new THREE.PlaneGeometry(0.28, 0.14);
+  screen.position.set(0.007, 1.192, -0.974);
+  screen.rotation.set(-0.21, 0, 0);
+
+  console.log('Detailed cabin ready',
+    cabinWheel?.getWorldPosition(new THREE.Vector3()).toArray());
+}, undefined, (error) => {
+  console.warn('Detailed cabin failed to load; keeping the procedural cockpit.', error);
+});
 
 function drawSpeedScreen() {
   const { canvas, tex } = cockpit.userData;
   if (!canvas || !cockpit.visible) return;
   const g = canvas.getContext('2d');
-  g.fillStyle = '#0b1116'; g.fillRect(0, 0, 512, 128);
+  const width = canvas.width;
+  const height = canvas.height;
+  g.fillStyle = '#070b0f'; g.fillRect(0, 0, width, height);
+
   // Small always-visible badge: which control is driving (readable in VR).
   const wheelUsed = wheelActive();
-  g.fillStyle = wheelUsed ? '#7ee2a8' : '#5d6b7d';
-  g.font = '700 19px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillText(wheelUsed ? 'G29 WHEEL' : (renderer.xr.isPresenting ? 'CONTROLLERS' : 'KEYBOARD'), 34, 15);
+  g.font = '700 22px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.fillStyle = wheelUsed ? '#7ee2a8' : '#6f8094';
+  g.fillText(wheelUsed ? 'G29 WHEEL' : (renderer.xr.isPresenting ? 'CONTROLLERS' : 'KEYBOARD'), 22, 26);
+
   if (vr.seatAdjusting) {
     // Live readout while X is held: x (right), z (forward), y (up)
     g.fillStyle = '#facc15';
-    g.font = '700 19px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+    g.font = '700 20px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
     g.textAlign = 'right';
-    g.fillText(`SEAT ${vr.seat.x.toFixed(2)} ${vr.seat.z.toFixed(2)} ${vr.seat.y.toFixed(2)}`, 480, 15);
+    g.fillText(`SEAT ${vr.seat.x.toFixed(2)} ${vr.seat.z.toFixed(2)} ${vr.seat.y.toFixed(2)}`, width - 22, 26);
   }
+
+  g.fillStyle = wheelUsed ? '#1e6b45' : '#1c262f';
+  g.fillRect(22, 48, width - 44, 3);
+
   g.fillStyle = '#dce8f5';
-  g.font = '700 64px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillText(String(Math.round(Math.abs(car.speed) * 3.6)), 34, 66);
+  g.font = '800 112px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.textAlign = 'left';
+  g.textBaseline = 'alphabetic';
+  g.fillText(String(Math.round(Math.abs(car.speed) * 3.6)), 22, 174);
+
   g.fillStyle = '#7f8fa3';
-  g.font = '600 28px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText('km/h', 210, 78);
+  g.font = '600 30px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.fillText('km/h', 242, 172);
+
   g.fillStyle = car.speed < -0.2 ? '#e8b86a' : '#9fe0b0';
-  g.font = '700 34px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.font = '800 66px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.textAlign = 'right';
-  g.fillText(car.speed < -0.2 ? 'R' : 'D', 480, 68);
+  g.fillText(car.speed < -0.2 ? 'R' : 'D', width - 24, 174);
   tex.needsUpdate = true;
 }
 
@@ -1775,20 +1917,27 @@ function updateCar(dt) {
   carRoot.rotation.set(pitch, car.yaw, roll);
 
   for (const pivot of wheelPivots) pivot.rotation.y = car.steer;
-  const spin = (car.speed * dt) / 0.36;
-  for (const w of wheelSpins) w.rotation.x += spin;
+  const spin = (car.speed * dt) / wheelRadius;
+  for (const w of wheelSpins) w.rotation.x -= spin;
 
   speedVal.textContent = String(Math.round(Math.abs(car.speed) * 3.6));
   gearVal.textContent = car.speed < -0.2 ? 'R' : 'D';
 
-  if (renderer.xr.isPresenting && vr.frame) {
-    // The wheel is driven directly by the hands, not by the smoothed car angle.
-    cockpitWheel.rotation.z = vr.frame.wheelAngle;
-    const heldBoth = vr.frame.wheelDriving || (vr.frame.held.left && vr.frame.held.right);
-    cockpit.userData.wheelMat.color.setHex(heldBoth ? 0x2f9d62 : 0x495256);
+  const presenting = renderer.xr.isPresenting && vr.frame;
+  const wheelAngle = presenting ? vr.frame.wheelAngle : car.steer * 2.2;
+  const heldBoth = presenting
+    && (vr.frame.wheelDriving || (vr.frame.held.left && vr.frame.held.right));
+  if (cabinWheel) {
+    // The model wheel's local plane normal is (0, -0.4102, 0.912); its origin
+    // is the rim centre. The model's normal faces the opposite way to the
+    // cockpit wheel, so negate the angle to match the G29's direction.
+    cabinWheel.quaternion.setFromAxisAngle(cabinWheelAxis, -wheelAngle);
+    for (const material of cabinWheelMaterials) {
+      if (material.emissive) material.emissive.setHex(heldBoth ? 0x0f3a24 : 0x000000);
+    }
   } else {
-    cockpitWheel.rotation.z = car.steer * 2.2;
-    cockpit.userData.wheelMat.color.setHex(0x495256);
+    cockpitWheel.rotation.z = wheelAngle;
+    cockpit.userData.wheelMat.color.setHex(heldBoth ? 0x2f9d62 : 0x495256);
   }
   drawSpeedScreen();
 }
@@ -2269,6 +2418,10 @@ document.getElementById('btnPin').onclick = () => {
 // Small debug handle, useful for automated checks and future tuning.
 window.__familiar = {
   car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput, cockpit, tick, renderer,
+  carVisual, proceduralCar, scene, camera, controls,
+  get wheelPivots() { return wheelPivots; },
+  get wheelSpins() { return wheelSpins; },
+  get cabinWheel() { return cabinWheel; },
   xrSources() {
     const session = renderer.xr.getSession?.();
     if (!session) return [];
