@@ -15,6 +15,7 @@ from pathlib import Path
 
 os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")   # no window, still get input
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 import websockets
 
@@ -43,7 +44,10 @@ async def main():
     ap.add_argument("--token", default=default_token)
     ap.add_argument("--debug", action="store_true", help="print raw axes ~4x/s")
     a = ap.parse_args()
-    pygame.init()
+    # Only bring up what the reader needs. pygame.init() also starts the audio
+    # mixer, which can SIGABRT in a detached/background session on macOS.
+    pygame.display.init()
+    pygame.joystick.init()
     wheel = None
     while True:
         try:

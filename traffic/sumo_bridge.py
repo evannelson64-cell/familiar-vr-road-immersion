@@ -46,6 +46,7 @@ TOKEN = None          # set from --token / TRAFFIC_TOKEN; None = no auth
 RADIUS = 500.0        # only stream cars this close to a player that sent a pose
 EGO_REMOVE = set()    # ego vehicle ids waiting for removal from SUMO
 EGO_IDS = set()
+EGO_ROUTES = set()    # helper routes we created, so we only remove real ones
 
 
 def vehicle_subscriptions():
@@ -109,6 +110,8 @@ async def handler(ws):
             p = m.get("p")
             if isinstance(p, list) and len(p) == 4 and all(isinstance(q, (int, float)) for q in p):
                 c["pose"] = p
+    except websockets.exceptions.ConnectionClosed:
+        pass   # tunnel/browser dropped; finally below removes the client
     finally:
         CLIENTS.pop(ws, None)
         EGO_REMOVE.add(f"ego_{c['id']}")
@@ -119,8 +122,19 @@ def update_egos():
     """Mirror each connected player into SUMO as an 'ego' vehicle so AI cars react to them."""
     for eid in list(EGO_REMOVE):
         if eid in EGO_IDS:
-            traci.vehicle.remove(eid)
+            try:
+                traci.vehicle.remove(eid)
+            except traci.exceptions.TraCIException:
+                pass
             EGO_IDS.discard(eid)
+        # Drop the helper route too, so a later player with the same id can reuse it.
+        route_id = f"r_{eid}"
+        if route_id in EGO_ROUTES:
+            try:
+                traci.route.remove(route_id)
+            except traci.exceptions.TraCIException:
+                pass
+            EGO_ROUTES.discard(route_id)
         EGO_REMOVE.discard(eid)
     live = set(traci.vehicle.getIDList())
     for c in CLIENTS.values():
@@ -133,9 +147,21 @@ def update_egos():
                 traci.vehicletype.copy("DEFAULT_VEHTYPE", "ego")
                 traci.vehicletype.setLength("ego", 4.3)
                 traci.vehicletype.setWidth("ego", 1.9)
-            edge = next(e for e in traci.edge.getIDList() if not e.startswith(":"))
-            traci.route.add(f"r_{eid}", [edge])
-            traci.vehicle.add(eid, f"r_{eid}", typeID="ego")
+            route_id = f"r_{eid}"
+            # The ego can reach the end of its short route and be removed by
+            # SUMO while the route stays behind. Re-adding that route id raises
+            # "Could not add route", so only create it once and remember it.
+            if route_id not in EGO_ROUTES:
+                try:
+                    edge = next(e for e in traci.edge.getIDList() if not e.startswith(":"))
+                    traci.route.add(route_id, [edge])
+                    EGO_ROUTES.add(route_id)
+                except (StopIteration, traci.exceptions.TraCIException):
+                    pass
+            try:
+                traci.vehicle.add(eid, route_id, typeID="ego")
+            except traci.exceptions.TraCIException:
+                continue   # route missing/invalid; retry on the next step
             traci.vehicle.setSpeedMode(eid, 0)
             traci.vehicle.setLaneChangeMode(eid, 0)
             EGO_IDS.add(eid)
@@ -144,7 +170,10 @@ def update_egos():
             traci.vehicle.moveToXY(eid, "", 0, x, -z, (-math.degrees(yaw)) % 360, keepRoute=0)
         except traci.exceptions.TraCIException:
             pass
-        traci.vehicle.setSpeed(eid, max(0.0, spd))
+        try:
+            traci.vehicle.setSpeed(eid, max(0.0, spd))
+        except traci.exceptions.TraCIException:
+            pass
 
 
 def start_sumo(args):
