@@ -1568,7 +1568,6 @@ function updateVrDriving(dt) {
       : (Math.abs(controllers.left.stickX) > 0.12 ? -controllers.left.stickX : 0));
   const grips = { left: controllers.left.squeeze, right: controllers.right.squeeze };
   const frame = steeringWheel.update(dt, hands, car.speed, stick, grips);
-  vr.frame = frame;
 
   for (const side of ['left', 'right']) {
     const hand = vr.ghosts[side];
@@ -1598,7 +1597,10 @@ function updateVrDriving(dt) {
   if (throttle < 0.05) throttle = 0;
   if (brake < 0.05) brake = 0;
 
-  return { ...frame, throttle, brake };
+  // Keep vr.frame and the returned frame the same object: gatherInput writes
+  // the G29 angle onto the returned frame, and updateCar renders vr.frame.
+  vr.frame = { ...frame, throttle, brake };
+  return vr.frame;
 }
 
 function readGamepad() {
@@ -2266,7 +2268,7 @@ document.getElementById('btnPin').onclick = () => {
 
 // Small debug handle, useful for automated checks and future tuning.
 window.__familiar = {
-  car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput, cockpit, tick,
+  car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput, cockpit, tick, renderer,
   xrSources() {
     const session = renderer.xr.getSession?.();
     if (!session) return [];
