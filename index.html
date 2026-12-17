@@ -147,7 +147,7 @@
   </div>
   <div id="deliveryPanel" class="panel" hidden>
     <div class="dlv-top"><span class="dlv-kicker">TUMA DRIVER APP</span><span class="dlv-pill" id="dlvStage">To restaurant</span></div>
-    <div class="dlv-order"><b id="dlvTitle">Order #2047</b> · <span id="dlvBag">Bag #2 of 3</span><div class="dlv-sub" id="dlvAddress">Tuma Street Kitchen → Tuma Rd</div></div>
+    <div class="dlv-order"><b id="dlvTitle">Order #2047</b> · <span id="dlvBag">Bags 0/3 loaded</span><div class="dlv-sub" id="dlvAddress">Tuma Street Kitchen → Tuma Rd</div></div>
     <ul class="dlv-steps" id="dlvSteps"></ul>
     <div class="dlv-prompt idle" id="dlvPrompt">…</div>
     <div class="dlv-meta"><span id="dlvDist">—</span><button id="dlvExitBtn" style="display:none">Exit car</button><button id="dlvDriveBtn" style="display:none">Get in car</button><button id="dlvAgain" hidden>New order</button></div>
@@ -2145,12 +2145,19 @@ function setMode(mode) {
   state.mode = mode;
   const driving = mode === 'drive';
   if (!driving && delivery.onFoot) {
-    delivery.onFoot = false;
-    if (carRoot.parent !== scene) scene.add(carRoot);
-    world.position.set(0, 0, 0);
-    world.rotation.set(0, 0, 0);
-    hideCarriedBags();
-    cockpit.visible = false;
+    if (delivery.active) {
+      // Menu buttons (Overview / Top-down / Street / Exit drive) must never
+      // strand a carried bag: get back in the car cleanly first, snapping
+      // any carried bag into the back seat and keeping the stage correct.
+      enterCarForDelivery();
+    } else {
+      delivery.onFoot = false;
+      if (carRoot.parent !== scene) scene.add(carRoot);
+      world.position.set(0, 0, 0);
+      world.rotation.set(0, 0, 0);
+      hideCarriedBags();
+      cockpit.visible = false;
+    }
   }
   controls.enabled = !driving && !renderer.xr.isPresenting;
   driveHud.hidden = !driving;
@@ -2176,6 +2183,10 @@ function updatePinVisibility() {
 // Car physics
 // ---------------------------------------------------------------------------
 function resetCar() {
+  if (delivery.onFoot) {
+    showToast('Get back in the car before resetting it', 'warn');
+    return;
+  }
   car.x = state.spawn.x;
   car.z = state.spawn.z;
   car.yaw = state.spawn.yaw;
@@ -2748,10 +2759,10 @@ const WALK_EYE_HEIGHT = 1.65;
 const VR_BAG_REACH = 1.25; // magnetic grab vicinity, metres from the handle
 const DELIVERY_ACCENTS = ['#ffd54a', '#35d6ff', '#ff9a5c', '#b99cff', '#5cf0b0'];
 const DELIVERY_STEPS = [
-  'Pick up the order at Tuma Street Kitchen',
-  'Grab the bag and snap it into a back-seat slot',
-  'Drive to the highlighted house',
-  'Walk the order to the front door',
+  'Pick up all 3 bags at Tuma Street Kitchen (any order)',
+  'Snap each bag into a back-seat slot',
+  'Drive to the highlighted house and verify its number',
+  'Leave all 3 bags by the front door',
 ];
 const delivery = {
   active: false,
@@ -2764,6 +2775,8 @@ const delivery = {
   graph: null,
   bags: [],
   bagInTrunk: false,
+  porchBagNumbers: [],
+  pickupCompleteAt: 0,
   pickedBag: null,
   dropped: null,
   delivered: false,
@@ -3848,7 +3861,8 @@ function currentTargetInfo() {
         label: kiosk.name, kind: 'kiosk',
       };
     case 'load_trunk':
-      return trunkTarget();
+      return delivery.pickedBag ? trunkTarget() : kioskTarget();
+    case 'pickup_complete':
     case 'to_customer':
       return houseTarget();
     case 'unload':
@@ -3880,7 +3894,7 @@ function setDeliverySiteVisibility() {
   if (delivery.deliveredBags) {
     for (let n = 1; n <= 3; n += 1) {
       const mesh = delivery.deliveredBags[n];
-      if (mesh) mesh.visible = active && delivery.delivered && delivery.order && delivery.order.bag === n;
+      if (mesh) mesh.visible = active && delivery.porchBagNumbers.includes(n);
     }
   }
   const color = delivery.delivered ? '#4ade80' : (delivery.accent || '#ffd54a');
@@ -4031,7 +4045,20 @@ const bagGrabScratch = new THREE.Vector3();
 const gripGrabScratch = new THREE.Vector3();
 
 function orderMatchesBag(bag) {
-  return Boolean(delivery.order && bag && bag.number === delivery.order.bag);
+  return Boolean(delivery.order && bag && delivery.order.bags.includes(bag.number));
+}
+
+function loadedBagNumbers() {
+  return delivery.seatSlots.filter((slot) => slot.bag).map((slot) => slot.bag.number);
+}
+function loadedBagCount() { return loadedBagNumbers().length; }
+function orderBagCount() { return delivery.order?.bags.length ?? 3; }
+function allBagsLoaded() {
+  return Boolean(delivery.order) && loadedBagCount() >= orderBagCount();
+}
+function porchBagCount() { return delivery.porchBagNumbers.length; }
+function allBagsOnPorch() {
+  return Boolean(delivery.order) && porchBagCount() >= orderBagCount();
 }
 
 function bagCounterWorld(bag) {
@@ -4058,7 +4085,7 @@ function findReachableBag(grip) {
   grip.getWorldPosition(gripGrabScratch);
   let best = null; let bestD = VR_BAG_REACH;
   for (const bag of delivery.bags) {
-    const pickable = bag.active || bag.slot || (bag.dropped && delivery.dropped?.bag === bag);
+    const pickable = bag.active || (bag.slot && delivery.stage === 'unload') || (bag.dropped && delivery.dropped?.bag === bag);
     if (!pickable) continue;
     const hp = bagHandleWorld(bag, new THREE.Vector3());
     const d = gripGrabScratch.distanceTo(hp);
@@ -4143,9 +4170,9 @@ function nearestFreeSeatSlot(from) {
 }
 
 function refreshBagInSeat() {
-  delivery.bagInTrunk = delivery.seatSlots.some(
-    (slot) => slot.bag && orderMatchesBag(slot.bag)
-  );
+  // bagInTrunk means "at least one order bag is in the back seat";
+  // allBagsLoaded() is the separate gate for driving to the customer.
+  delivery.bagInTrunk = loadedBagCount() > 0;
 }
 
 function clearSeatSlots() {
@@ -4179,13 +4206,21 @@ function placeBagInSeatSlot(bag) {
   delivery.pickedBag = null;
   if (delivery.dropped?.bag === bag) delivery.dropped = null;
   refreshBagInSeat();
-  if (orderMatchesBag(bag)) {
-    if (['pickup', 'load_trunk', 'to_restaurant'].includes(delivery.stage)) delivery.stage = 'to_customer';
-    else if (delivery.stage === 'to_porch') delivery.stage = 'unload';
-    showToast(`Bag #${bag.number} snapped into the back seat — drive to ${delivery.sites.house.address}`, 'good');
+  const loaded = loadedBagCount();
+  const total = orderBagCount();
+  if (delivery.stage === 'to_porch' || delivery.stage === 'unload') {
+    // Put a bag back in the car at the house: go grab the next one / re-grab.
+    delivery.stage = 'unload';
+    showToast(`Bag #${bag.number} back in the back seat (${loaded}/${total} loaded)`, 'warn');
+  } else if (allBagsLoaded()) {
+    beginPickupComplete();
   } else {
-    if (delivery.stage === 'pickup') delivery.stage = 'load_trunk';
-    showToast(`Bag #${bag.number} snapped in — order #${delivery.order.number} still needs bag #${delivery.order.bag}`, 'warn');
+    delivery.stage = 'pickup';
+    const remaining = delivery.order.bags.filter((n) => !loadedBagNumbers().includes(n));
+    showToast(
+      `Bag #${bag.number} loaded (${loaded}/${total}) — grab bag ${remaining.map((n) => `#${n}`).join(' or ')} next, any order`,
+      'good'
+    );
   }
   recomputeRoute(true);
   setDeliverySiteVisibility();
@@ -4193,13 +4228,23 @@ function placeBagInSeatSlot(bag) {
   return true;
 }
 
+function beginPickupComplete() {
+  // The back seat is full: say thank you for one second, then automatically
+  // put the driver back in the seat and continue directions to the house.
+  delivery.stage = 'pickup_complete';
+  delivery.pickupCompleteAt = performance.now() + 1000;
+  showToast(
+    `Thank you — pickup complete (${orderBagCount()}/${orderBagCount()} bags). Back to driving…`,
+    'good'
+  );
+}
+
 function releaseVrBag() {
   const bag = delivery.pickedBag;
   if (!bag) return;
   const house = delivery.sites?.house;
   if (delivery.stage === 'to_porch' && house && dist2D(delivery.walker, house.porch) < 3.4) {
-    if (orderMatchesBag(bag)) { completeDelivery(); return; }
-    showToast(`That's bag #${bag.number} — ${house.address} needs bag #${delivery.order.bag}`, 'warn');
+    completeDelivery();
     return;
   }
   // Magnetic back seat: releasing anywhere near the car snaps the bag into
@@ -4229,7 +4274,7 @@ function returnBagToCounter(bag) {
     bag.mesh.userData.glowMat.opacity = 0;
     bag.mesh.userData.handleMat.emissive.setHex(0x000000);
   }
-  if (delivery.stage === 'load_trunk') delivery.stage = 'pickup';
+  if (['load_trunk', 'pickup'].includes(delivery.stage)) delivery.stage = 'pickup';
   showToast(`Bag #${bag.number} returned to the counter`);
   recomputeRoute(true);
   setDeliverySiteVisibility();
@@ -4350,26 +4395,34 @@ function recomputeRoute(force = false) {
 
 function computeDeliveryPrompt() {
   if (!delivery.active || !delivery.sites || delivery.stage === 'done' || delivery.delivered) return null;
+  if (delivery.stage === 'pickup_complete') return null; // thank-you pause, then auto-drive
   const { kiosk, house } = delivery.sites;
   const vr = renderer.xr.isPresenting;
   if (!delivery.onFoot) {
     const spd = Math.abs(car.speed);
-    if (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup') {
-      if (spd < 2.5 && dist2D(car, kiosk.parking) < 15) {
-        return { label: 'Exit car and pick up the order', action: 'exit_car' };
-      }
+    if (!allBagsLoaded() && spd < 2.5 && dist2D(car, kiosk.parking) < 15) {
+      return { label: `Exit car and pick up all ${orderBagCount()} bags`, action: 'exit_car' };
     }
-    if (delivery.bagInTrunk && !delivery.delivered) {
-      if (spd < 2.5 && (dist2D(car, house.porch) < 26 || dist2D(car, house.center) < 30)) {
-        return { label: `Exit car and deliver to ${house.address}`, action: 'exit_car' };
-      }
+    if (allBagsLoaded() && spd < 2.5
+      && (dist2D(car, house.porch) < 26 || dist2D(car, house.center) < 30)) {
+      return {
+        label: `Verify house number ${house.number}, then exit and deliver`,
+        action: 'exit_car',
+      };
     }
     return null;
   }
   const w = delivery.walker;
-  const trunk = trunkPoint();
   const door = driverDoorPoint();
   if (delivery.pickedBag) {
+    // Porch first: if the car is parked close to the door, releasing a bag
+    // at the house must deliver it, not snap it back into the seat.
+    if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 3.4) {
+      return {
+        label: `Leave bag #${delivery.pickedBag.number} by the front door of ${house.number} (${porchBagCount() + 1}/${orderBagCount()})`,
+        action: 'deliver', kind: 'good',
+      };
+    }
     if (dist2D(w, car) < 3.6 && nearestFreeSeatSlot(w)) {
       return {
         label: vr
@@ -4378,18 +4431,12 @@ function computeDeliveryPrompt() {
         action: 'load_trunk', kind: 'good',
       };
     }
-    if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 3.2) {
-      return {
-        label: `Leave order #${delivery.order.number} at the door`,
-        action: 'deliver', kind: 'good',
-      };
-    }
   }
-  if (delivery.bagInTrunk && delivery.stage === 'unload' && dist2D(w, car) < 3.6) {
+  if (delivery.stage === 'unload' && loadedBagCount() > 0 && dist2D(w, car) < 3.6) {
     return {
       label: vr
-        ? `Squeeze grip near bag #${delivery.order.bag} in the back seat to grab it`
-        : `Take bag #${delivery.order.bag} from the back seat`,
+        ? 'Squeeze grip near any bag in the back seat to grab it'
+        : 'Take any bag from the back seat',
       action: 'take_bag', kind: 'good',
     };
   }
@@ -4397,7 +4444,9 @@ function computeDeliveryPrompt() {
     const candidates = [];
     for (const bag of delivery.bags) {
       if (bag.active) candidates.push({ bag, pos: bag.world });
-      else if (bag.slot) candidates.push({ bag, pos: seatSlotWorld(bag.slot) });
+      else if (bag.slot && delivery.stage === 'unload') {
+        candidates.push({ bag, pos: seatSlotWorld(bag.slot) });
+      }
     }
     if (delivery.dropped?.bag) {
       candidates.push({ bag: delivery.dropped.bag, pos: delivery.dropped.bag.world });
@@ -4413,26 +4462,26 @@ function computeDeliveryPrompt() {
       if (score < bestScore) { bestScore = score; best = bag; }
     }
     if (best) {
-      if (orderMatchesBag(best)) {
-        return {
-          label: `${vr ? 'Squeeze grip to grab' : 'Pick up'} bag #${best.number} for order #${delivery.order.number}`,
-          action: `pickup_bag:${best.number}`, kind: 'good',
-        };
-      }
+      const atHouse = delivery.stage === 'unload';
       return {
-        label: `${vr ? 'Squeeze grip to grab' : 'Pick up'} bag #${best.number} (order needs #${delivery.order.bag} — any bag fits any slot)`,
-        action: `pickup_bag:${best.number}`, kind: 'warn',
+        label: atHouse
+          ? `${vr ? 'Squeeze grip to grab' : 'Take'} bag #${best.number} from the back seat`
+          : `${vr ? 'Squeeze grip to grab' : 'Pick up'} bag #${best.number} (${loadedBagCount()}/${orderBagCount()} loaded, any order)`,
+        action: `pickup_bag:${best.number}`, kind: 'good',
       };
     }
   }
-  if (!delivery.pickedBag && !delivery.dropped && dist2D(w, door) < 2.6) {
+  if (!delivery.pickedBag && dist2D(w, door) < 2.6) {
     return { label: 'Get back in the car', action: 'enter_car' };
   }
   return null;
 }
 
 function exitCarForDelivery() {
-  if (Math.abs(car.speed) > 2.5) return;
+  if (Math.abs(car.speed) > 2.5) {
+    showToast('Slow to a stop first, then exit the car', 'warn');
+    return;
+  }
   delivery.autoExitArmed = false;
   car.speed = 0;
   input.throttle = 0; input.brake = 0; input.steer = 0;
@@ -4447,8 +4496,11 @@ function exitCarForDelivery() {
   }
   w.yaw = car.yaw;
   const kiosk = delivery.sites?.kiosk;
-  if (kiosk && (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup')) {
+  const house = delivery.sites?.house;
+  if (kiosk && !allBagsLoaded() && porchBagCount() === 0) {
     w.yaw = Math.atan2(-(kiosk.counter.x - w.x), -(kiosk.counter.z - w.z));
+  } else if (house && (allBagsLoaded() || porchBagCount() > 0)) {
+    w.yaw = Math.atan2(-(house.porch.x - w.x), -(house.porch.z - w.z));
   }
   w.pitch = 0;
   speedVal.textContent = '0';
@@ -4457,32 +4509,46 @@ function exitCarForDelivery() {
   delivery.previousSqueeze.right = false;
   applyWalkingVisuals(true);
   keys.clear();
-  if (delivery.stage === 'to_restaurant') delivery.stage = 'pickup';
-  if (delivery.bagInTrunk) delivery.stage = 'unload';
+  if (delivery.stage === 'to_customer') delivery.stage = 'unload';
+  else if (!allBagsLoaded() && porchBagCount() === 0) delivery.stage = 'pickup';
+  else if (loadedBagCount() > 0) delivery.stage = 'unload';
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
 }
 
-function enterCarForDelivery() {
+function enterCarForDelivery(opts = {}) {
   if (!delivery.onFoot) return;
   if (delivery.pickedBag) {
     // The get-in button always works: the carried bag magnetically snaps
     // into a free back-seat slot on your way in.
     if (!placeBagInSeatSlot(delivery.pickedBag)) dropCarriedBag(delivery.pickedBag);
   }
+  // Getting in manually during the thank-you pause skips the rest of it.
+  delivery.pickupCompleteAt = 0;
   applyWalkingVisuals(false);
   keys.clear();
-  if (delivery.bagInTrunk) delivery.stage = 'to_customer';
-  else if (delivery.stage === 'pickup' || delivery.stage === 'load_trunk') delivery.stage = 'to_restaurant';
+  const readyToDeliver = allBagsLoaded() || porchBagCount() > 0;
+  delivery.stage = readyToDeliver ? 'to_customer' : 'to_restaurant';
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
-  showToast(delivery.bagInTrunk ? 'Back in the car — order is in the back seat' : 'Back in the car');
+  const house = delivery.sites?.house;
+  if (readyToDeliver && house) {
+    showToast(
+      `${opts.auto ? 'Back in the driver’s seat' : 'Back in the car'} — follow directions to ${house.address} and verify house number ${house.number}`,
+      'good'
+    );
+  } else {
+    showToast(
+      `Back in the car — ${loadedBagCount()}/${orderBagCount()} bags loaded; the rest are still at the restaurant`,
+      'warn'
+    );
+  }
 }
 
 function pickupDeliveryBag(bag, opts = {}) {
-  if (!bag) return false;
+  if (!bag || bag.delivered || delivery.stage === 'pickup_complete') return false;
   if (bag.slot) {
     bag.slot.bag = null;
     bag.slot = null;
@@ -4497,14 +4563,22 @@ function pickupDeliveryBag(bag, opts = {}) {
     setBagGrabGlow(bag, false);
   }
   delivery.pickedBag = bag;
-  if (delivery.stage === 'pickup') delivery.stage = 'load_trunk';
-  else if (delivery.stage === 'unload' && orderMatchesBag(bag)) delivery.stage = 'to_porch';
-  else if (delivery.stage === 'to_customer' && orderMatchesBag(bag)) delivery.stage = 'load_trunk';
+  const atHouse = delivery.stage === 'unload' || delivery.stage === 'to_porch'
+    || porchBagCount() > 0;
+  if (atHouse) delivery.stage = 'to_porch';
+  else delivery.stage = 'load_trunk';
   attachCarriedBag(opts);
-  if (orderMatchesBag(bag)) {
-    showToast(`Bag #${bag.number} — that's order #${delivery.order.number}. Snap it into a back-seat rectangle.`, 'good');
+  if (atHouse) {
+    const house = delivery.sites.house;
+    showToast(
+      `Bag #${bag.number} in hand — leave it by the front door of ${house.number} (${porchBagCount() + 1}/${orderBagCount()})`,
+      'good'
+    );
   } else {
-    showToast(`Bag #${bag.number} grabbed — order #${delivery.order.number} needs bag #${delivery.order.bag}. Any bag fits any slot.`, 'warn');
+    showToast(
+      `Bag #${bag.number} grabbed — snap it into any white back-seat rectangle (${loadedBagCount() + 1}/${orderBagCount()})`,
+      'good'
+    );
   }
   recomputeRoute(true);
   setDeliverySiteVisibility();
@@ -4518,39 +4592,74 @@ function loadDeliveryTrunk() {
 }
 
 function takeDeliveryBagFromTrunk() {
-  const slot = delivery.seatSlots.find((sl) => sl.bag && orderMatchesBag(sl.bag));
-  const bag = slot?.bag
-    || delivery.bags.find((b) => b.number === (delivery.order?.bag ?? 1));
-  if (!bag) return;
+  const slot = delivery.seatSlots.find((sl) => sl.bag);
+  if (!slot?.bag) {
+    showToast('No bags left in the back seat', 'warn');
+    return;
+  }
   delivery.stage = 'to_porch';
-  pickupDeliveryBag(bag);
+  pickupDeliveryBag(slot.bag);
 }
 
 function completeDelivery() {
   if (!delivery.order || !delivery.sites) return;
-  if (!delivery.pickedBag || !orderMatchesBag(delivery.pickedBag)) {
-    showToast(`Verify the order first — bag #${delivery.order.bag} must be in hand`, 'bad');
+  const bag = delivery.pickedBag;
+  if (!bag || !orderMatchesBag(bag)) {
+    showToast('Grab one of the order bags from the back seat first', 'bad');
     return;
   }
   const { house } = delivery.sites;
-  delivery.delivered = true;
-  delivery.stage = 'done';
+  if (dist2D(delivery.walker, house.porch) > 3.6) {
+    showToast(`Walk bag #${bag.number} to the glowing ring by the front door of ${house.number}`, 'warn');
+    return;
+  }
+  // Place this bag on the porch / by the front door. Bags sit side by side
+  // in the order they arrive — any bag, any spot.
+  const spotIndex = porchBagCount();
+  bag.delivered = true;
+  bag.active = false;
+  bag.dropped = false;
+  if (bag.slot) { bag.slot.bag = null; bag.slot = null; }
+  if (!delivery.porchBagNumbers.includes(bag.number)) {
+    delivery.porchBagNumbers.push(bag.number);
+  }
   delivery.pickedBag = null;
-  delivery.bagInTrunk = false;
   delivery.dropped = null;
+  refreshBagInSeat();
   hideCarriedBags();
-  if (delivery.trunkBag) delivery.trunkBag.visible = false;
-  const delivered = delivery.deliveredBags?.[delivery.order.bag];
+  const delivered = delivery.deliveredBags?.[bag.number];
   if (delivered) {
-    delivered.position.set(house.porch.x, house.porch.y + 0.01, house.porch.z);
+    const side = { x: -house.front.z, z: house.front.x };
+    const offset = (spotIndex - (orderBagCount() - 1) / 2) * 0.85;
+    const px = house.porch.x + side.x * offset;
+    const pz = house.porch.z + side.z * offset;
+    delivered.position.set(px, state.height.at(px, pz) + 0.01, pz);
     delivered.rotation.y = Math.atan2(house.front.x, house.front.z) + Math.PI;
+    if (delivered.parent !== world) world.add(delivered);
     delivered.visible = true;
   }
+  if (!allBagsOnPorch()) {
+    delivery.stage = 'unload';
+    showToast(
+      `Bag #${bag.number} left by the front door (${porchBagCount()}/${orderBagCount()}) — grab the next bag from the back seat`,
+      'good'
+    );
+    recomputeRoute(true);
+    setDeliverySiteVisibility();
+    updateDeliveryUI(true);
+    return;
+  }
+  delivery.delivered = true;
+  delivery.stage = 'done';
+  delivery.bagInTrunk = false;
   delivery.route = [];
   if (delivery.ribbon) delivery.ribbon.visible = false;
   if (delivery.beacon) delivery.beacon.visible = false;
   if (house.porchGroup) house.porchGroup.visible = false;
-  showToast(`Delivered to ${house.address}! +$${delivery.order.payout.toFixed(2)}`, 'good');
+  showToast(
+    `Thank you — order complete! All ${orderBagCount()} bags delivered to ${house.address}. +$${delivery.order.payout.toFixed(2)}`,
+    'good'
+  );
   if (dlvAgain) dlvAgain.hidden = false;
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
@@ -4570,8 +4679,6 @@ function deliveryInteract() {
     let bag = delivery.bags.find((b) => b.number === n && (b.active || b.slot));
     if (!bag && delivery.dropped?.bag?.number === n) bag = delivery.dropped.bag;
     pickupDeliveryBag(bag);
-  } else if (action.startsWith('wrong_bag:')) {
-    showToast(`Wrong bag — order #${delivery.order.number} is in bag #${delivery.order.bag}`, 'bad');
   }
 }
 
@@ -4583,9 +4690,13 @@ function updateDeliveryPanelVisibility() {
 function resetCounterBags() {
   clearSeatSlots();
   delivery.dropped = null;
+  delivery.porchBagNumbers = [];
+  delivery.pickupCompleteAt = 0;
   for (const bag of delivery.bags) {
     bag.active = true;
     bag.dropped = false;
+    bag.delivered = false;
+    bag.slot = null;
     bag.world = { ...bagCounterWorld(bag) };
     if (bag.mesh) {
       bag.mesh.visible = Boolean(delivery.active);
@@ -4635,15 +4746,17 @@ function startDelivery() {
   selectDeliveryHouse(chosenHouse, accent);
 
   const orderNo = delivery.orderSeq;
-  const bagNo = 1 + Math.floor(Math.random() * 3);
   delivery.orderSeq += 1;
   const { kiosk, house } = delivery.sites;
+  // One order, all three numbered bags. They can be grabbed and loaded in
+  // any order; pickup completes only when the back seat is full.
   delivery.order = {
     number: orderNo,
-    bag: bagNo,
-    payout: 8.5 + bagNo * 0.4,
+    bags: [1, 2, 3],
+    payout: 14.5,
     restaurant: kiosk.name,
     address: house.address,
+    houseNumber: house.number,
   };
   delivery.stage = 'to_restaurant';
   delivery.route = [];
@@ -4657,12 +4770,10 @@ function startDelivery() {
   recomputeRoute(true);
   updateDeliveryPanelVisibility();
   if (dlvAgain) dlvAgain.hidden = true;
-  // Show/hide exit car button based on proximity to kiosk parking
-  const nearK = dist2D(car, kiosk.parking) < 8;
-  if (dlvExitBtn) dlvExitBtn.style.display = nearK ? 'block' : 'none';
+  if (dlvExitBtn) dlvExitBtn.style.display = 'block';
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
-  showToast(`Order #${orderNo} — pick up bag #${bagNo} at ${kiosk.name} for ${house.address}`);
+  showToast(`Order #${orderNo} — pick up all 3 bags at ${kiosk.name} for ${house.address} (verify house number ${house.number})`);
 }
 
 function endDelivery() {
@@ -4673,6 +4784,8 @@ function endDelivery() {
   delivery.bagInTrunk = false;
   delivery.pickedBag = null;
   delivery.dropped = null;
+  delivery.porchBagNumbers = [];
+  delivery.pickupCompleteAt = 0;
   clearSeatSlots();
   hideCarriedBags();
   if (delivery.onFoot) applyWalkingVisuals(false);
@@ -4680,8 +4793,15 @@ function endDelivery() {
   for (const bag of delivery.bags) {
     bag.active = true;
     bag.dropped = false;
+    bag.delivered = false;
+    bag.slot = null;
     bag.world = { ...bagCounterWorld(bag) };
     if (bag.mesh) bag.mesh.visible = true;
+  }
+  if (delivery.deliveredBags) {
+    for (let n = 1; n <= 3; n += 1) {
+      if (delivery.deliveredBags[n]) delivery.deliveredBags[n].visible = false;
+    }
   }
   delivery.route = [];
   if (delivery.ribbon) delivery.ribbon.visible = false;
@@ -4702,6 +4822,7 @@ const DELIVERY_STAGE_LABELS = {
   to_restaurant: 'To restaurant',
   pickup: 'At pickup',
   load_trunk: 'Back seat',
+  pickup_complete: 'Pickup complete',
   to_customer: 'To customer',
   unload: 'Take order',
   to_porch: 'To front door',
@@ -4710,36 +4831,39 @@ const DELIVERY_STAGE_LABELS = {
 
 function deliveryGuidance(order, stage) {
   const vrFoot = renderer.xr.isPresenting;
+  const total = order.bags.length;
   switch (stage) {
     case 'to_restaurant':
-      return 'Drive into the orange PARK HERE ring at Tuma Street Kitchen, slowly — you step out automatically.';
+      return `Drive into the orange PARK HERE ring at Tuma Street Kitchen, slowly — you step out automatically. Order #${order.number} is all ${total} bags.`;
     case 'pickup':
       return vrFoot
-        ? `Left stick walks. Squeeze either grip near a handle to grab it — order #${order.number} is bag #${order.bag}. B gets you back in the car.`
-        : `Walk to the counter and press E at bag #${order.bag}. F gets you back in the car anytime.`;
+        ? `Left stick walks. Squeeze either grip near any bag handle to grab it (${loadedBagCount()}/${total} loaded, any order). B gets you back in the car.`
+        : `Walk to the counter and press E at any bag (${loadedBagCount()}/${total} loaded, any order). F gets you back in the car anytime.`;
     case 'load_trunk':
       return vrFoot
         ? 'Carry it to the car and release the grip near the white back-seat rectangles — it snaps in magnetically.'
         : 'Carry it to the car and press E near the white back-seat rectangles — it snaps in magnetically.';
+    case 'pickup_complete':
+      return `Thank you — pickup complete (${total}/${total} bags). Returning you to the driver’s seat…`;
     case 'to_customer':
-      return `Drive to ${order.address} — follow the glowing cyan road ribbon.`;
+      return `Follow the glowing cyan road ribbon to ${order.address}. Verify house number ${order.houseNumber} on the house and porch plaque when you arrive.`;
     case 'unload':
       return vrFoot
-        ? `Squeeze either grip near bag #${order.bag} in the back seat to grab it.`
-        : `Take bag #${order.bag} from the back seat (E).`;
+        ? `Verify house number ${order.houseNumber}, then squeeze either grip near any bag in the back seat (${porchBagCount()}/${total} at the door).`
+        : `Verify house number ${order.houseNumber}, then take any bag from the back seat with E (${porchBagCount()}/${total} at the door).`;
     case 'to_porch':
-      return `Walk to the glowing porch at ${order.address} and leave the order.`;
+      return `Walk to the glowing ring by the front door of ${order.houseNumber} and leave the bag there (${porchBagCount() + 1}/${total}).`;
     case 'done':
-      return 'Delivered! Press New order for another run.';
+      return 'Thank you — order complete! Press New order for another randomized house.';
     default:
       return '';
   }
 }
 
 function deliveryStepIndex(stage) {
-  if (stage === 'to_restaurant' || stage === 'pickup') return 0;
-  if (stage === 'load_trunk') return 1;
-  if (stage === 'to_customer') return 2;
+  if (stage === 'to_restaurant') return 0;
+  if (stage === 'pickup' || stage === 'load_trunk') return 1;
+  if (stage === 'pickup_complete' || stage === 'to_customer') return 2;
   if (stage === 'unload' || stage === 'to_porch') return 3;
   return 4;
 }
@@ -4769,8 +4893,8 @@ function updateDeliveryUI(force = false) {
   const vrFoot = renderer.xr.isPresenting && delivery.onFoot;
   const gripPrompt = prompt && (
     prompt.action.startsWith('pickup_bag')
-    || prompt.action.startsWith('wrong_bag')
     || prompt.action === 'load_trunk'
+    || prompt.action === 'deliver'
   );
   const keyLabel = renderer.xr.isPresenting ? 'A' : 'E';
   const promptText = prompt
@@ -4784,12 +4908,12 @@ function updateDeliveryUI(force = false) {
   const stepIdx = deliveryStepIndex(delivery.stage);
   const steps = [
     `Pick up order #${order.number} at ${order.restaurant}`,
-    `Grab bag #${order.bag} and snap it into a back-seat slot`,
-    `Drive to ${order.address}`,
-    'Leave the order at the front door',
+    `Load all ${order.bags.length} bags into the back seat (${loadedBagCount()}/${order.bags.length}, any order)`,
+    `Drive to ${order.address} — verify house number ${order.houseNumber}`,
+    `Leave all ${order.bags.length} bags by the front door (${porchBagCount()}/${order.bags.length})`,
   ];
   const signature = [
-    order.number, order.bag, delivery.stage, promptText, promptKind,
+    order.number, loadedBagCount(), porchBagCount(), delivery.stage, promptText, promptKind,
     stepIdx, Math.round(distance), renderer.xr.isPresenting ? 1 : 0, delivery.accent,
     delivery.onFoot ? 1 : 0, delivery.pickedBag?.number ?? 0,
   ].join('|');
@@ -4799,7 +4923,9 @@ function updateDeliveryUI(force = false) {
   dlvStage.textContent = stageLabel;
   dlvStage.classList.toggle('done', delivery.stage === 'done');
   dlvTitle.textContent = `Order #${order.number}`;
-  dlvBag.textContent = `Bag #${order.bag} of 3`;
+  dlvBag.textContent = porchBagCount() > 0 || delivery.stage === 'unload' || delivery.stage === 'to_porch'
+    ? `Bags ${porchBagCount()}/${order.bags.length} at door`
+    : `Bags ${loadedBagCount()}/${order.bags.length} loaded`;
   dlvAddress.textContent = `${order.restaurant} → ${order.address}`;
   dlvTitle.style.color = delivery.accent;
   if (deliveryPanel) deliveryPanel.style.borderColor = delivery.accent;
@@ -4816,9 +4942,9 @@ function updateDeliveryUI(force = false) {
     ? `${Math.round(distance)} m to ${target.label}`
     : (delivery.delivered ? 'Delivered ✓' : '—');
   if (dlvExitBtn) {
-    const nearKiosk = dist2D(car, delivery.sites.kiosk.parking) < 8;
-    const showExit = !delivery.onFoot && nearKiosk
-      && (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup');
+    // Always clickable while driving a delivery (restaurant, house, or
+    // anywhere you stopped) so the menu never dead-ends.
+    const showExit = !delivery.onFoot && delivery.stage !== 'done';
     dlvExitBtn.style.display = showExit ? 'block' : 'none';
   }
   if (dlvDriveBtn) dlvDriveBtn.style.display = delivery.onFoot ? 'block' : 'none';
@@ -4841,7 +4967,7 @@ function drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target)
   g.textAlign = 'left'; g.textBaseline = 'middle';
   g.fillStyle = accent;
   g.font = '800 22px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText(`DELIVERY · ORDER #${delivery.order.number} · BAG #${delivery.order.bag}`, 28, 38);
+  g.fillText(`DELIVERY · ORDER #${delivery.order.number} · BAGS ${loadedBagCount()}/${delivery.order.bags.length} LOADED · ${porchBagCount()} AT DOOR`, 28, 38);
   g.fillStyle = '#eef3f8';
   g.font = '700 27px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.fillText(stageLabel, 28, 78);
@@ -4858,10 +4984,11 @@ function drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target)
   tex.needsUpdate = true;
 }
 
-// Exit car button handler — works when the button is visible (near kiosk parking)
+// Exit car button handler — always works while driving a delivery, at the
+// restaurant, at the house, or anywhere else you have stopped.
 if (dlvExitBtn) {
   dlvExitBtn.onclick = () => {
-    if (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup') {
+    if (delivery.active && !delivery.onFoot && delivery.stage !== 'done') {
       exitCarForDelivery();
     }
   };
@@ -4877,6 +5004,18 @@ function updateDelivery(dt) {
     for (const slot of delivery.seatSlots) slot.group.visible = false;
     return;
   }
+  // One-second thank-you pause with a full back seat, then automatically
+  // back into the driver's seat and on with directions to the house.
+  if (delivery.stage === 'pickup_complete' && delivery.pickupCompleteAt
+    && performance.now() >= delivery.pickupCompleteAt) {
+    delivery.pickupCompleteAt = 0;
+    if (delivery.onFoot) enterCarForDelivery({ auto: true });
+    else {
+      delivery.stage = 'to_customer';
+      recomputeRoute(true);
+      updateDeliveryUI(true);
+    }
+  }
   // Drive slowly into the restaurant parking ring and you step out
   // automatically, facing the counter. Same at the house once the order
   // is in the back seat.
@@ -4888,14 +5027,15 @@ function updateDelivery(dt) {
   }
   if (!delivery.onFoot && delivery.autoExitArmed && state.mode === 'drive' && Math.abs(car.speed) < 3) {
     const { kiosk, house } = delivery.sites;
-    if ((delivery.stage === 'to_restaurant' || delivery.stage === 'pickup')
+    if (!allBagsLoaded() && porchBagCount() === 0
       && dist2D(car, kiosk.parking) < 4.15) {
       exitCarForDelivery();
-      showToast('Parked — walk to the counter and grab a bag');
-    } else if (delivery.bagInTrunk && delivery.stage === 'to_customer'
+      showToast(`Parked — walk to the counter and grab the bags (${loadedBagCount()}/${orderBagCount()} loaded)`);
+    } else if ((allBagsLoaded() || porchBagCount() > 0)
+      && delivery.stage === 'to_customer'
       && dist2D(car, house.porch) < 14) {
       exitCarForDelivery();
-      showToast(`Parked at ${house.address} — grab the bag from the back seat`);
+      showToast(`Parked at ${house.address} — verify house number ${house.number}, then grab a bag from the back seat`);
     }
   }
   const ringOn = !delivery.onFoot

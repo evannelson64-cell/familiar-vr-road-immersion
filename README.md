@@ -5,8 +5,8 @@ A browser-based 3D sample of a neighborhood in **Yorkville, Illinois**, built wi
 data. The public build omits the exact street address and the Esri comparison
 image; the map itself is centered on the same neighborhood.
 
-Version **v0.5.7** adds a playable **mock delivery mode**: order and bag
-matching at Tuma Street Kitchen, walking to and from the car, magnetic
+Version **v0.5.7** adds a playable **mock delivery mode**: a full three-bag
+order at Tuma Street Kitchen, walking to and from the car, magnetic
 back-seat bag slots, a
 highlighted real house footprint with a floating address, a north-up minimap,
 and payout confirmation. It also replaces the map's baked low-poly trees with
@@ -109,28 +109,37 @@ trigger brakes.
 ### Mock delivery mode
 
 Press **Start delivery** in the right-hand panel, or open the viewer with
-`?mode=delivery`. The panel on the left shows the order number, the matching bag
-number, the customer address, the current objective, the distance to it, and a
+`?mode=delivery`. The panel on the left shows the order number, how many of
+the three bags are loaded or at the door, the customer address, the current
+objective, the distance to it, and a
 north-up minimap; a cyan ribbon on the road marks the route and a beacon marks
 the current target.
 
 1. Drive slowly into the orange **PARK HERE** ring at **Tuma Street Kitchen** —
    you step out automatically, facing the counter.
-2. Walk to the pickup counter (left stick in VR, `WASD` on desktop). Three bags
-   sit on the counter with floating numbers, handles below eye height. Squeeze
-   either grip near a handle to grab it magnetically (desktop: `E`). Any bag
-   can be grabbed; the panel tells you if it matches your order.
-3. Carry the bag to the car and release the grip near the three white
-   back-seat rectangles — it snaps into the nearest free slot. Any bag fits
-   any slot, in any order. **Get in car** (panel button, `B` in VR, `F` on
-   desktop) always puts you back in the driver's seat, snapping a carried bag
-   into a slot on the way in.
-4. Drive to the highlighted house — its real footprint is outlined in yellow,
-   its house number floats above it and its porch is ringed. Slow down near it
-   and you step out automatically; grab the order bag from the back seat and
-   carry it to the porch.
-5. Press `E` at the door to leave the order. The payout is shown, the highlight
-   turns green, and **New order** starts the next run.
+2. Walk to the pickup counter (left stick in VR, `WASD` on desktop). All three
+   numbered bags are part of the order, with floating numbers and handles
+   below eye height. Squeeze either grip near a handle to grab it magnetically
+   (desktop: `E`). Bags can be grabbed in any order.
+3. Carry each bag to the car and release the grip near the three white
+   back-seat rectangles — it snaps into the nearest free slot, any bag in any
+   slot. The panel counts `1/3`, `2/3`, `3/3` loaded. When the back seat is
+   full, a one-second "Thank you — pickup complete" message shows and you are
+   automatically put back in the driver's seat for driving mode. **Get in
+   car** (panel button, `B` in VR, `F` on desktop) also always works manually,
+   snapping a carried bag into a slot on the way in; **Exit car** is always
+   clickable while driving a delivery.
+4. Follow the route ribbon to the highlighted house. Each order picks a
+   different real house footprint on the map, outlined in the order colour,
+   with its specific house number floating above it and on a porch plaque —
+   verify that number when you arrive. Slow down near it and you step out
+   automatically.
+5. Grab the bags from the back seat one at a time, in any order, and leave
+   each one in the glowing ring by the front door / porch (release the grip,
+   or press `E`). The panel counts `1/3`, `2/3`, `3/3` at the door; when all
+   three are placed, "Thank you — order complete" shows with the payout, the
+   highlight turns green, and **New order** starts the next run at another
+   randomized house.
 
 On foot on desktop, `W`/`S` (or `↑`/`↓`) walk, `A`/`D` strafe, `←`/`→` turn,
 and dragging the pointer looks around. In VR while on foot, the left stick
