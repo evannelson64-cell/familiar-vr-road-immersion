@@ -1458,6 +1458,9 @@ const CAR = {
   wheelbase: 2.74,
   maxSteer: 0.62,
   steerRate: 3.6,
+  // Physics-only steering multiplier: the visual wheel/front wheels keep their
+  // original angle, while the actual turn rate is 1.5x more responsive.
+  steerGain: 1.5,
   accel: 9.0,
   roll: 0.1,
   brake: 13,
@@ -2201,7 +2204,7 @@ function updateCar(dt) {
   car._lastSpeed = car.speed;
   if (Math.abs(car.speed) < 0.08 && input.throttle === 0 && input.brake === 0) car.speed = 0;
 
-  if (speedAbs > 0.05) car.yaw += (car.speed / CAR.wheelbase) * Math.tan(car.steer) * dt;
+  if (speedAbs > 0.05) car.yaw += (car.speed / CAR.wheelbase) * Math.tan(car.steer * CAR.steerGain) * dt;
   if (car.yaw > Math.PI) car.yaw -= Math.PI * 2;
   if (car.yaw < -Math.PI) car.yaw += Math.PI * 2;
 

@@ -176,6 +176,37 @@ def update_egos():
             pass
 
 
+def scale_vehicle_types(scale):
+    """Speed up (or slow) every AI vehicle type by a uniform factor.
+
+    The routes file caps cars at maxSpeed 13.9 m/s with speedFactor 0.9, so
+    raising only one of the two would clamp on faster roads. Scaling both keeps
+    the effective desired speed 1.8x the original everywhere. Only types
+    defined by the traffic routes are touched: SUMO's built-in DEFAULT_* types
+    (bikes, pedestrians, etc.) and the player's synthetic 'ego' stay unchanged.
+    """
+    if not scale or abs(scale - 1.0) < 1e-6:
+        return
+    try:
+        types = [t for t in traci.vehicletype.getIDList()
+                 if t != "ego" and not t.startswith("DEFAULT_")]
+    except Exception:
+        types = []
+    for tid in types:
+        try:
+            max_speed = traci.vehicletype.getMaxSpeed(tid)
+            factor = traci.vehicletype.getSpeedFactor(tid)
+            traci.vehicletype.setMaxSpeed(tid, max_speed * scale)
+            traci.vehicletype.setSpeedFactor(tid, factor * scale)
+            print(f"[bridge] traffic speed x{scale:g} on '{tid}': "
+                  f"maxSpeed {max_speed:.2f}->{max_speed * scale:.2f} m/s, "
+                  f"speedFactor {factor:.2f}->{factor * scale:.2f}")
+        except traci.exceptions.TraCIException as err:
+            print(f"[bridge] traffic speed scale failed on '{tid}': {err}", file=sys.stderr)
+    if not types:
+        print("[bridge] traffic speed scale: no vehicle types found yet", file=sys.stderr)
+
+
 def start_sumo(args):
     if traci is None:
         print("[bridge] traci not importable", file=sys.stderr)
@@ -187,6 +218,7 @@ def start_sumo(args):
         cmd += ["--step-length", str(args.step_length)]
     print("[bridge] launching:", " ".join(cmd))
     traci.start(cmd)
+    scale_vehicle_types(args.traffic_speed_scale)
 
 
 def warm_up(args):
@@ -374,6 +406,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--step-length", type=float, default=0.1)
+    ap.add_argument("--traffic-speed-scale", type=float, default=1.8,
+                    help="multiply AI vehicle desired speeds (default 1.8x)")
     ap.add_argument("--warmup", type=float, default=120.0,
                     help="fast-forward this many sim seconds before streaming")
     ap.add_argument("--stop-when-empty", action="store_true")
