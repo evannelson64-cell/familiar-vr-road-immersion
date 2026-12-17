@@ -14,11 +14,26 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE="$ROOT/.run"
 LOG="$STATE/launch.log"
 SUMO_DIR="/Volumes/Untitled/sumo_work"
-SUMO_BIN="$SUMO_DIR/deps/sumo/bin/sumo"
-SUMO_TOOLS="$SUMO_DIR/src/sumo-1.29.0/tools"
+# The desktop runtime copy carries its own SUMO build/net in $ROOT/sumo so
+# LaunchServices does not need to touch the external drive. Repo runs without
+# that directory fall back to /Volumes/Untitled.
+SUMO_LOCAL="$ROOT/sumo"
+if [ -x "$SUMO_LOCAL/deps/sumo/bin/sumo" ] && [ -d "$SUMO_LOCAL/tools/traci" ] && [ -f "$SUMO_LOCAL/net/sumo.sumocfg" ]; then
+  SUMO_BIN="$SUMO_LOCAL/deps/sumo/bin/sumo"
+  SUMO_TOOLS="$SUMO_LOCAL/tools"
+  SUMO_NET="$SUMO_LOCAL/net"
+else
+  SUMO_BIN="$SUMO_DIR/deps/sumo/bin/sumo"
+  SUMO_TOOLS="$SUMO_DIR/src/sumo-1.29.0/tools"
+  SUMO_NET="$SUMO_DIR/net"
+fi
 VENV="$ROOT/.venv-traffic/bin/python"
 TOKEN_FILE="$ROOT/.traffic_token"
 SITE="https://evannelson64-cell.github.io/familiar-vr-road-immersion/"
+# The desktop app runs a copy under ~/YorkvilleVR that keeps only browser files
+# in www/. Running from the repo serves its own root so nothing changes there.
+SERVE_DIR="$ROOT"
+[ -d "$ROOT/www" ] && SERVE_DIR="$ROOT/www"
 
 mkdir -p "$STATE"
 
@@ -74,7 +89,7 @@ if ! http_ready; then
     fail "Port 8000 is already in use by another app. Quit it and try again."
   fi
   log_line "starting viewer server on http://localhost:8000"
-  nohup python3 -m http.server 8000 --bind 127.0.0.1 --directory "$ROOT" \
+  nohup python3 -m http.server 8000 --bind 127.0.0.1 --directory "$SERVE_DIR" \
     >>"$STATE/http.log" 2>&1 </dev/null &
   echo $! >"$STATE/http.pid"
   for _ in $(seq 1 30); do
@@ -92,8 +107,9 @@ if ! port_listening 8765; then
   [ -x "$SUMO_BIN" ] || fail "SUMO not found at $SUMO_BIN. Plug in the external drive and try again."
   log_line "starting SUMO bridge on ws://127.0.0.1:8765"
   (
-    cd "$SUMO_DIR/net" || exit 1
+    cd "$SUMO_NET" || exit 1
     PYTHONPATH="$SUMO_TOOLS" nohup "$VENV" -u "$ROOT/traffic/sumo_bridge.py" \
+      --sumo "$SUMO_BIN" --config "$SUMO_NET/sumo.sumocfg" \
       --token "$TOKEN" --warmup 120 >>"$STATE/bridge.log" 2>&1 </dev/null &
     echo $! >"$STATE/bridge.pid"
   )

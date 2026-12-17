@@ -37,14 +37,27 @@ LAN reach it, run `HOST=0.0.0.0 ./serve.sh` and use your computer's LAN address.
 4. the stable **Tailscale Funnel** public URL for the Quest,
 5. Chrome in a dedicated app window already in drive mode.
 
-The same script is wrapped as **`~/Applications/Yorkville Drive.app`**: launch it
-from Spotlight (`⌘Space` → “Yorkville”), Launchpad or Raycast — no Dock icon
-needed and no Terminal window. Rebuild the wrapper any time with
-`./install_app.sh`. Logs and PID files live in `.run/` (gitignored), and
-`.run/quest-link.txt` always has the current Quest URL.
+The same script is wrapped as **`~/Desktop/Yorkville Drive.app`** (double-click
+the desktop icon) and a copy in `~/Applications` for Spotlight (`⌘Space` →
+“Yorkville”), Launchpad or Raycast — no Dock icon needed and no Terminal window.
 
-Stop the background services with `./stop.sh`. The external drive must be
-mounted, and the G29 needs its base switch on **PS3**.
+Because macOS blocks applets launched from the Desktop from executing scripts
+inside `Documents`, `./install_app.sh` copies the viewer, traffic scripts,
+Python environment, a matching launcher and a self-contained copy of SUMO +
+the Yorkville network into **`~/YorkvilleVR/`** and points both apps at that
+copy. After that the desktop app does not need the external drive mounted. The
+external drive only has to be mounted when re-running `./install_app.sh` to
+refresh the copy. Re-run it after changing `index.html`, assets, traffic scripts
+or the launcher so the desktop app gets the update. The bridge token is shared
+between the repo and the runtime copy, so the Quest bookmark keeps working.
+Logs and PID files live in `~/YorkvilleVR/.run/` (gitignored in the repo's own
+`.run/` for direct `./launch.sh` runs), and `quest-link.txt` there always has
+the current Quest URL.
+
+Stop the background services with `./stop.sh` (it also stops the runtime copy)
+or `~/YorkvilleVR/stop.sh`. Direct repo runs (`./launch.sh` / `./run_traffic.sh`)
+still use the SUMO toolchain on `/Volumes/Untitled`, and the G29 needs its base
+switch on **PS3**.
 
 ## What you can do
 
