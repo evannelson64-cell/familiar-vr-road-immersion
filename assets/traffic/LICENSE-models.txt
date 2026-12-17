@@ -1,0 +1,22 @@
+CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+
+The five traffic vehicle models in this folder come from the
+"Car Park and Road Vehicle Fleet" pack by 3DAssets.dev:
+https://3dassets.dev/packs/car-park-and-road-vehicle-fleet
+
+License: CC0 1.0 Universal — free for personal and commercial use, no
+attribution required. https://creativecommons.org/publicdomain/zero/1.0/
+
+Pinned source files (from the pack manifest):
+- saloon.glb      Four-door saloon   https://cdn.3dassets.dev/assets/32490/v1/model.glb
+- hatchback.glb   Five-door hatchback https://cdn.3dassets.dev/assets/32486/v1/model.glb
+- suv.glb         Mid-size SUV       https://cdn.3dassets.dev/assets/32500/v1/model.glb
+- pickup.glb      Double-cab pickup  https://cdn.3dassets.dev/assets/32508/v1/model.glb
+- van.glb         Car-derived van    https://cdn.3dassets.dev/assets/32509/v1/model.glb
+
+Origin / AI disclosure from the pack manifest: all 77 of 77 files were
+generated with AI tools (Claude Opus 5); the pack describes them as original
+generic designs with no manufacturer branding.
+
+Units: metres, +Y up, nose +Z, wheel axles along X, ground contact y = 0.
+The viewer rotates each model by PI so its nose faces the sim's forward -Z.

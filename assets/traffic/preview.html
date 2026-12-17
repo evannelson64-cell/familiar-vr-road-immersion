@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Traffic vehicle alignment preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #161b22; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 14px; top: 14px; max-width: 430px; color: #d7dee7;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(10, 14, 20, .82); border: 1px solid rgba(255,255,255,.12);
+    padding: 11px 14px; border-radius: 10px; pointer-events: none; }
+  #hud b { color: #7dd3fc; }
+  #hud .front { color: #fb7185; }
+  #hud .rear { color: #60a5fa; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hud"><b>Traffic models — alignment check</b><br>
+drag orbit · wheel zoom · right-drag pan<br>
+<span class="front">red line</span> = SUMO front-bumper reference (z = 0), nose points −Z (forward arrow).<br>
+Every model is rotated 180° from its source +Z nose, centred on its own footprint, and dropped to ground y = 0.</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x161b22);
+scene.fog = new THREE.Fog(0x161b22, 24, 48);
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 200);
+camera.position.set(7.8, 4.7, -12.2);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.75, 2.35);
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4350, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+sun.position.set(7, 11, -8);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x8fb8ff, 1.0);
+fill.position.set(-8, 4, 7);
+scene.add(fill);
+
+// Ground + grid. The red line marks z = 0: where SUMO's front-bumper position
+// lands, so every vehicle nose should just touch it.
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(60, 60),
+  new THREE.MeshStandardMaterial({ color: 0x222a33, roughness: 0.95 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.005;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(40, 40, 0x3b4654, 0x2a333e);
+grid.position.set(0, 0, 4);
+scene.add(grid);
+
+const frontLine = new THREE.Mesh(
+  new THREE.BoxGeometry(18, 0.025, 0.07),
+  new THREE.MeshBasicMaterial({ color: 0xfb7185 })
+);
+frontLine.position.set(0, 0.03, 0);
+scene.add(frontLine);
+
+const rearLine = new THREE.Mesh(
+  new THREE.BoxGeometry(18, 0.02, 0.045),
+  new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.55 })
+);
+rearLine.position.set(0, 0.025, 5.5);
+scene.add(rearLine);
+
+const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0.08, -1.2), 2.4, 0xfbbf24, 0.55, 0.32);
+scene.add(arrow);
+
+function makeLabel(text, sub, x, y, z) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(10,14,20,.78)';
+  g.beginPath(); g.roundRect(4, 4, 504, 152, 20); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 2; g.stroke();
+  g.fillStyle = '#e5edf6'; g.font = '600 40px ui-monospace, monospace';
+  g.fillText(text, 24, 68);
+  g.fillStyle = '#8ea3b8'; g.font = '25px ui-monospace, monospace';
+  g.fillText(sub, 24, 114);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sprite.scale.set(2.25, 0.704, 1);
+  sprite.position.set(x, y, z);
+  sprite.renderOrder = 10;
+  scene.add(sprite);
+}
+
+const SPECS = [
+  { file: 'saloon.glb', name: 'saloon' },
+  { file: 'hatchback.glb', name: 'hatchback' },
+  { file: 'suv.glb', name: 'suv' },
+  { file: 'pickup.glb', name: 'pickup' },
+  { file: 'van.glb', name: 'van' },
+];
+const SPACING = 3.15;
+const loader = new GLTFLoader();
+window.__preview = { loaded: 0, total: SPECS.length, reports: {}, ready: false };
+
+Promise.all(SPECS.map((spec, i) => new Promise((resolve) => {
+  loader.load(spec.file, (gltf) => {
+    const root = gltf.scene;
+    root.rotation.y = Math.PI; // source nose +Z -> viewer forward -Z
+    root.updateMatrixWorld(true);
+    let box = new THREE.Box3().setFromObject(root);
+    const center = box.getCenter(new THREE.Vector3());
+    root.position.x -= center.x;
+    root.position.z -= center.z;
+    root.position.y -= box.min.y;
+    // Put the nose (min z after rotation) exactly on the red z = 0 line.
+    root.position.z += (box.max.z - box.min.z) / 2;
+    root.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const x = (i - (SPECS.length - 1) / 2) * SPACING;
+    root.position.x += x;
+    root.updateMatrixWorld(true);
+    scene.add(root);
+
+    let tris = 0;
+    let paintColor = null;
+    let wheels = 0;
+    root.traverse((o) => {
+      if (/^wheel-(front|rear)-(left|right)$/.test(o.name || '')) wheels += 1;
+      if (!o.isMesh) return;
+      const count = o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count;
+      tris += count / 3;
+      if (paintColor === null && o.material?.name?.startsWith('paint')) {
+        paintColor = '#' + o.material.color.getHexString();
+      }
+      // Re-tint the neutral pack paints so the row reads like real traffic.
+      if (o.material?.name?.startsWith('paint')) {
+        o.material = o.material.clone();
+        o.material.color.setHex([0x9aa6b2, 0x2c323a, 0xdfe4e8, 0x8a2b28, 0x294a6b][i]);
+      }
+    });
+    const frontWheel = root.getObjectByName('wheel-front-left');
+    const wheelWorld = new THREE.Vector3();
+    if (frontWheel) frontWheel.getWorldPosition(wheelWorld);
+
+    window.__preview.reports[spec.name] = {
+      file: spec.file,
+      tris: Math.round(tris),
+      wheels,
+      size: { x: +size.x.toFixed(3), y: +size.y.toFixed(3), z: +size.z.toFixed(3) },
+      noseZ: +box.min.z.toFixed(4),
+      tailZ: +box.max.z.toFixed(4),
+      groundY: +box.min.y.toFixed(4),
+      frontAxleFromNose: +wheelWorld.z.toFixed(3),
+      frontAxleHeight: +wheelWorld.y.toFixed(3),
+      paintColor,
+    };
+    makeLabel(spec.name, `${size.z.toFixed(2)} m long · ${size.x.toFixed(2)} m wide`, x, 2.25, 0.4);
+    window.__preview.loaded += 1;
+    console.log('preview', spec.name, window.__preview.reports[spec.name]);
+    resolve();
+  }, undefined, (err) => {
+    console.warn('preview failed', spec.file, err);
+    resolve();
+  });
+}))).then(() => {
+  window.__preview.ready = true;
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

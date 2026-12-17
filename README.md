@@ -5,6 +5,12 @@ A browser-based 3D sample of a neighborhood in **Yorkville, Illinois**, built wi
 data. The public build omits the exact street address and the Esri comparison
 image; the map itself is centered on the same neighborhood.
 
+Version **v0.5.3** replaces the placeholder AI traffic boxes with five realistic
+CC0 vehicle models (saloon, hatchback, SUV, pickup and van) that are anchored to
+SUMO's front-bumper position, aligned nose-first with the lane, and optimised for
+VR draw calls. The working v0.5.2 baseline is frozen on the `stable-working`
+branch and the [`v0.5.2` release](https://github.com/evannelson64-cell/familiar-vr-road-immersion/releases/tag/v0.5.2).
+
 Version **v0.4.0** replaces the blocky car and cockpit with detailed CC0
 models: a modern electric hatchback outside and a charcoal cabin inside, complete
 with a steering wheel that turns with the G29 and a live speed screen on its
@@ -196,6 +202,9 @@ Requires a venv with `pygame`, `websockets` and SUMO's `traci` on
 | `assets/car/electric-car-clean.glb` | Detailed CC0 electric hatchback used in drive/VR mode (16,970 tris) |
 | `assets/car/modern-car-interior-charcoal.glb` | Detailed CC0 cabin with steering wheel and dash (VR only) |
 | `assets/car/preview.html` | Stand-alone model viewer for checking the car and cabin assets |
+| `assets/traffic/*.glb` | Five CC0 AI traffic vehicles: saloon, hatchback, SUV, pickup and van (~28k–31k tris each) |
+| `assets/traffic/preview.html` | Alignment preview: every nose touches SUMO's front-bumper line at z = 0 |
+| `assets/traffic/LICENSE-models.txt` | CC0 licence, pinned source URLs and AI-origin disclosure for the traffic models |
 | `preview-final.png` | Overview screenshot |
 | `preview-top.png`, `preview-street.png` | Other desktop presets |
 | `preview-drive.png` | Desktop chase-camera driving |
@@ -237,6 +246,49 @@ Both loads are best-effort: if either file is missing, the original procedural
 car and cockpit stay in place so the simulator is always drivable.
 `assets/car/preview.html` shows both models side by side for inspection.
 
+### AI traffic vehicles
+
+The five AI traffic models come from the CC0 **“Car Park and Road Vehicle Fleet”**
+pack by [3DAssets.dev](https://3dassets.dev/packs/car-park-and-road-vehicle-fleet)
+(licence and pinned asset IDs are in `assets/traffic/LICENSE-models.txt`):
+
+| File | Body style | Length | Triangles |
+| --- | --- | --- | --- |
+| `saloon.glb` | Four-door saloon | 4.82 m | 30,280 |
+| `hatchback.glb` | Five-door hatchback | 4.34 m | 30,524 |
+| `suv.glb` | Mid-size SUV | 4.78 m | 30,620 |
+| `pickup.glb` | Double-cab pickup | 5.39 m | 30,380 |
+| `van.glb` | Car-derived van | 4.39 m | 27,960 |
+
+How they are aligned and kept VR-friendly:
+
+- **Nose direction** — the source models point nose +Z; the viewer rotates each
+  by 180° so the nose points along the viewer/world forward axis (−Z), matching
+  SUMO's heading conversion (`yaw = −angle`).
+- **Road placement** — each model is centred on its own bounding footprint and
+  dropped so its tyres rest at ground `y = 0`. Its own measured half-length then
+  shifts the mesh behind SUMO's front-bumper pose, so nose, tail and lane position
+  agree with the simulated vehicle. Pitch follows the sampled terrain under the
+  front and rear axles. (TraCI `getPosition` was verified against the lane
+  centreline to be the front-bumper centre.)
+- **Wheels and lights** — the four named wheel pivots spin at `speed / radius`;
+  headlamps and tail lamps get a small emissive glow so they read at dusk.
+- **Draw calls and transparency** — the non-wheel meshes are merged by material
+  once per body style (≈16 draw calls per car instead of ~24+), and the source
+  transmission glass is replaced with a cheap alpha-blended standard material.
+  This removes three.js's extra full-scene transmission pass, which otherwise
+  doubles the whole frame's draw calls and triangles.
+- **Detail budget** — the viewer renders the nearest 20 SUMO vehicles in full
+  detail; SUMO still simulates every vehicle in the bridge's 500 m radius and the
+  HUD counts them all. If a model fails to load, the old box placeholder remains.
+- **Model swapping** — `TRAFFIC_MODELS` and `TRAFFIC_PAINTS` at the top of the
+  traffic section in `index.html` control the random body/paint selection
+  (saloon 28%, hatchback 20%, SUV 28%, pickup 14%, van 10%).
+
+Run `assets/traffic/preview.html` through the local server
+(`./serve.sh`, then `http://localhost:8000/assets/traffic/preview.html`) to see
+all five aligned against the red SUMO front-bumper line.
+
 ## Rebuilding
 
 ```bash
@@ -259,6 +311,14 @@ of the original 800 m sample), centred on the neighborhood.
 The script creates `.venv` if needed, installs `ilu==0.1.1`, downloads the same
 OSM/terrain/land-cover/canopy data, and rewrites `yorkville_sample.glb` and
 `.json`. Downloads are cached in `~/.cache/ilu`.
+
+To expand the drivable area, widen `--bbox` in `build.sh` (same centre, larger
+south-west/north-east corners), rebuild the GLB + sidecar, then re-run
+`/Volumes/Untitled/sumo_work/net/build_net.sh` and `make_local_routes.py` so the
+SUMO network and demand cover the same bounding box. Keep
+`--offset.disable-normalization true` in `netconvert` so the SUMO and viewer
+coordinates stay registered. The GLB and traffic schedules are independent
+artifacts, so the map can grow without changing viewer code.
 
 ## Hosting on GitHub Pages
 
@@ -336,6 +396,19 @@ git reset --hard v0.4.0    # return the working tree to that checkpoint
 `v0.4.0` adds the detailed car and cabin; `v0.3.1` adds lane markings and the
 exact G29 wheel angle; `v0.3.0` is the G29-in-VR build without markings;
 `v0.2.0` is the first driving/VR build.
+
+The known-good shortcut/VR baseline is also pinned as release **`v0.5.2`** and
+branch **`stable-working`** (commit `9d7ee52`). Restore it at any time with:
+
+```bash
+git checkout stable-working   # inspect/run the frozen baseline
+git reset --hard v0.5.2       # or reset the current branch to it
+```
+
+`stable-working` is not a separate copy of the launcher: `./install_app.sh`
+rebuilds `~/Desktop/Yorkville Drive.app` and `~/YorkvilleVR` from whatever
+checkout is current, so check out the branch first and re-run that script if you
+need to roll the desktop shortcut back too.
 
 The public build omits the exact street address and the Esri satellite comparison
 image. The model still contains the same neighborhood geometry; keep the credits

@@ -130,6 +130,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------------------------------------------------------------------------
 // UI helpers
@@ -288,8 +289,9 @@ const AI = {
   connected: false,
   count: 0,
   retry: 0,
-  // SUMO reports the front-bumper centre; the generated vType is 4.4 m long,
-  // so push the mesh back 2.2 m to centre it on the simulated body.
+  // SUMO reports the front-bumper centre. Models are shifted back by half
+  // their own measured length so the visual front bumper matches SUMO; this
+  // 2.2 m value is only the fallback for the old 4.4 m box placeholders.
   bumperOffset: 2.2,
 };
 
@@ -318,7 +320,77 @@ function updateAiHud() {
   }
 }
 
-function makeAiCarMesh() {
+// ---------------------------------------------------------------------------
+// AI traffic vehicles: detailed CC0 models from 3DAssets.dev's
+// "Car Park and Road Vehicle Fleet" pack (see assets/traffic/LICENSE-models.txt).
+// All models are metres, +Y up, nose +Z, ground at y=0, wheels at y=axle height.
+// We rotate by PI so the nose points along the viewer/world forward axis (-Z)
+// and measure each body's own length so the SUMO front-bumper position lands
+// exactly on the model's front bumper.
+// ---------------------------------------------------------------------------
+const TRAFFIC_MODELS = [
+  { file: 'assets/traffic/saloon.glb',    weight: 28 },
+  { file: 'assets/traffic/hatchback.glb', weight: 20 },
+  { file: 'assets/traffic/suv.glb',       weight: 28 },
+  { file: 'assets/traffic/pickup.glb',    weight: 14 },
+  { file: 'assets/traffic/van.glb',       weight: 10 },
+];
+const TRAFFIC_PAINTS = [
+  0xc7ccd2, 0x2b3037, 0xeeeeea, 0x7d1c1b, 0x1f385d,
+  0x5a6470, 0x2f574b, 0xa9823f, 0x16181b, 0x7b3a24,
+];
+const trafficTemplates = [];
+const trafficPaintCache = new Map();
+const trafficLoader = new GLTFLoader();
+let trafficTemplatesReady = false;
+// Keep the detailed fleet light enough for Quest 2: show the nearest 20 SUMO
+// vehicles (SUMO still simulates everything around the driver) and use a
+// non-transmissive glass material. The source glass uses KHR_materials_transmission,
+// which in three.js forces an extra full-scene transmission pass every frame.
+const TRAFFIC_MAX_VISIBLE = 20;
+const trafficGlassMaterial = new THREE.MeshStandardMaterial({
+  name: 'glass',
+  color: 0x6d8290,
+  roughness: 0.12,
+  metalness: 0.3,
+  transparent: true,
+  opacity: 0.52,
+  depthWrite: false,
+});
+
+function trafficHash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function pickTrafficModel(id) {
+  const available = trafficTemplates.filter(Boolean);
+  if (!available.length) return null;
+  const total = available.reduce((sum, t) => sum + t.weight, 0);
+  let r = trafficHash(id + ':body') % total;
+  for (const template of available) {
+    r -= template.weight;
+    if (r < 0) return template;
+  }
+  return available[available.length - 1];
+}
+
+function trafficPaint(template, paintIndex, source) {
+  const key = `${template.specIndex}:${paintIndex}`;
+  let mat = trafficPaintCache.get(key);
+  if (!mat) {
+    mat = source.clone();
+    mat.color.setHex(TRAFFIC_PAINTS[paintIndex % TRAFFIC_PAINTS.length]);
+    trafficPaintCache.set(key, mat);
+  }
+  return mat;
+}
+
+function createBoxAiCar() {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(1.8, 0.6, 4.4),
@@ -336,7 +408,183 @@ function makeAiCarMesh() {
   );
   tail.position.set(0, 0.72, 2.2);
   g.add(body, cabin, tail);
+  g.userData = { halfLength: AI.bumperOffset, axleHalf: 1.8, wheels: [], wheelRadius: 0.34, box: true };
   return g;
+}
+
+function makeAiCarMesh(v) {
+  const template = pickTrafficModel(v.id || 'car');
+  if (!template) return createBoxAiCar();
+  const g = new THREE.Group();
+  const model = template.root.clone(true);
+  const paintIndex = trafficHash((v.id || 'car') + ':paint') % TRAFFIC_PAINTS.length;
+  const wheels = [];
+  model.traverse((child) => {
+    if (!child.isMesh) return;
+    const mat = child.material;
+    if (mat?.name?.startsWith('paint')) child.material = trafficPaint(template, paintIndex, mat);
+    // Headlights and tail lamps glow slightly so traffic reads at dusk too.
+    if (mat?.name === 'lightWhite') {
+      mat.emissive = new THREE.Color(0xfff3d2);
+      mat.emissiveIntensity = 0.45;
+    } else if (mat?.name === 'lightRed') {
+      mat.emissive = new THREE.Color(0xff2a18);
+      mat.emissiveIntensity = 0.55;
+    }
+    child.frustumCulled = false;
+  });
+  model.traverse((child) => {
+    if (/^wheel-(front|rear)-(left|right)$/.test(child.name || '')) wheels.push(child);
+  });
+  g.add(model);
+  g.userData = {
+    halfLength: template.halfLength,
+    axleHalf: template.axleHalf,
+    wheels,
+    wheelRadius: template.wheelRadius,
+    box: false,
+    model: template.file,
+    length: template.length,
+    width: template.width,
+  };
+  return g;
+}
+
+// Normalise a loaded car to ground-centred metres facing -Z, then merge its
+// non-wheel primitives by material. Each car drops from ~24 draw calls (many
+// tiny door/bonnet/lamp meshes) to ~15, while the four named wheel pivots stay
+// separate so they can spin. Runs once per body style; clones share geometry.
+function optimiseTrafficTemplate(original, specIndex) {
+  original.rotation.y = Math.PI; // source nose +Z -> viewer forward -Z
+  original.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(original);
+  const center = box.getCenter(new THREE.Vector3());
+  original.position.x -= center.x;
+  original.position.z -= center.z;
+  original.position.y -= box.min.y;
+  original.updateMatrixWorld(true);
+  const finalBox = new THREE.Box3().setFromObject(original);
+  const size = finalBox.getSize(new THREE.Vector3());
+  const invRoot = new THREE.Matrix4().copy(original.matrixWorld).invert();
+
+  const materialCache = new Map();
+  const materialFor = (src) => {
+    const key = src.name || src.uuid;
+    if (materialCache.has(key)) return materialCache.get(key);
+    let mat;
+    if (key === 'glass' || src.transmission > 0) {
+      mat = trafficGlassMaterial;
+    } else {
+      mat = src.clone();
+      mat.transmission = 0;
+      mat.transparent = false;
+      mat.depthWrite = true;
+    }
+    materialCache.set(key, mat);
+    return mat;
+  };
+
+  const wheelNodes = [];
+  original.traverse((node) => {
+    if (/^wheel-(front|rear)-(left|right)$/.test(node.name || '')) wheelNodes.push(node);
+  });
+  const wheelMeshes = new Set();
+  for (const wheel of wheelNodes) wheel.traverse((node) => { if (node.isMesh) wheelMeshes.add(node); });
+
+  const root = new THREE.Group();
+  root.name = `traffic-${specIndex}`;
+  for (const wheelNode of wheelNodes) {
+    const wheel = wheelNode.clone(true);
+    const rel = new THREE.Matrix4().multiplyMatrices(invRoot, wheelNode.matrixWorld);
+    rel.decompose(wheel.position, wheel.quaternion, wheel.scale);
+    wheel.traverse((node) => { if (node.isMesh) node.material = materialFor(node.material); });
+    root.add(wheel);
+  }
+
+  const buckets = new Map();
+  original.traverse((mesh) => {
+    if (!mesh.isMesh || wheelMeshes.has(mesh)) return;
+    const mat = materialFor(mesh.material);
+    const geom = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    geom.applyMatrix4(new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld));
+    for (const name of Object.keys(geom.attributes)) {
+      if (name !== 'position' && name !== 'normal') geom.deleteAttribute(name);
+    }
+    geom.morphAttributes = {};
+    geom.clearGroups();
+    if (!buckets.has(mat)) buckets.set(mat, []);
+    buckets.get(mat).push(geom);
+  });
+  let parts = 0;
+  for (const [mat, geoms] of buckets) {
+    const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
+    if (merged) {
+      merged.computeBoundingSphere();
+      root.add(new THREE.Mesh(merged, mat));
+      parts += 1;
+    } else {
+      console.warn('Traffic geometry merge fallback:', mat.name);
+      for (const geom of geoms) { root.add(new THREE.Mesh(geom, mat)); parts += 1; }
+    }
+  }
+  root.updateMatrixWorld(true);
+  return { root, size, staticParts: parts, wheelCount: wheelNodes.length };
+}
+
+// Load each body style once, normalise it to ground-centred metres and face -Z.
+function loadTrafficTemplates() {
+  Promise.all(TRAFFIC_MODELS.map((spec, specIndex) => new Promise((resolve) => {
+    trafficLoader.load(spec.file, (gltf) => {
+      const { root, size, staticParts, wheelCount } = optimiseTrafficTemplate(gltf.scene, specIndex);
+      const frontWheel = root.getObjectByName('wheel-front-left') || root.getObjectByName('wheel-front-right');
+      const wheelPos = new THREE.Vector3();
+      if (frontWheel) frontWheel.getWorldPosition(wheelPos);
+      const template = {
+        specIndex,
+        file: spec.file,
+        weight: spec.weight,
+        root,
+        staticParts,
+        wheelCount,
+        length: size.z,
+        width: size.x,
+        height: size.y,
+        halfLength: size.z / 2,
+        axleHalf: frontWheel ? Math.abs(wheelPos.z) : 1.8,
+        wheelRadius: frontWheel ? Math.max(0.25, wheelPos.y) : 0.34,
+      };
+      trafficTemplates[specIndex] = template;
+      resolve(template);
+    }, undefined, (err) => {
+      console.warn('Traffic model failed to load, keeping box fallback:', spec.file, err);
+      resolve(null);
+    });
+  }))).then(() => {
+    trafficTemplatesReady = true;
+    // Upgrade any cars that arrived while the models were still downloading.
+    for (const rec of aiCars.values()) {
+      if (rec.mesh?.userData?.box) replaceAiCarMesh(rec);
+    }
+    const loaded = trafficTemplates.filter(Boolean);
+    console.log('Traffic models ready', loaded.map((t) => `${t.file.split('/').pop()} ${t.length.toFixed(2)}m`));
+  });
+}
+
+function replaceAiCarMesh(rec) {
+  const old = rec.mesh;
+  const mesh = makeAiCarMesh({ id: rec.id, k: rec.k });
+  if (old) {
+    mesh.position.copy(old.position);
+    mesh.rotation.copy(old.rotation);
+    mesh.visible = old.visible;
+    aiTraffic.remove(old);
+  }
+  rec.mesh = mesh;
+  rec.halfLength = mesh.userData.halfLength || AI.bumperOffset;
+  rec.axleHalf = mesh.userData.axleHalf || 1.8;
+  rec.wheels = mesh.userData.wheels || [];
+  rec.wheelRadius = mesh.userData.wheelRadius || 0.34;
+  aiTraffic.add(mesh);
 }
 
 function applyAiSnapshot(msg) {
@@ -346,20 +594,18 @@ function applyAiSnapshot(msg) {
     seen.add(v.id);
     let rec = aiCars.get(v.id);
     if (!rec) {
-      const mesh = makeAiCarMesh();
-      mesh.visible = false;
-      aiTraffic.add(mesh);
-      rec = { mesh, target: null, seen: false };
+      rec = { id: v.id, k: v.k, mesh: null, target: null, seen: false };
+      replaceAiCarMesh(rec);
+      rec.mesh.visible = false;
       aiCars.set(v.id, rec);
     }
-    rec.target = { sx: v.x, sy: v.y, ang: v.a };
+    rec.target = { sx: v.x, sy: v.y, ang: v.a, v: v.v || 0 };
     count += 1;
   }
   // Vehicles SUMO dropped: remove their meshes.
   for (const [id, rec] of aiCars) {
     if (!seen.has(id)) {
       aiTraffic.remove(rec.mesh);
-      rec.mesh.geometry?.dispose?.();
       aiCars.delete(id);
     }
   }
@@ -452,16 +698,30 @@ function updateAiTraffic(dt) {
   }
   const cx = state.offset.x;
   const cz = state.offset.z;
-  const k = 1 - Math.exp(-dt * 14); // smooth between 10 Hz snapshots
+  const k = 1 - Math.exp(-dt * 30); // smooth between 10 Hz snapshots, small lag
+  // Show the nearest detailed cars (the bridge still simulates every car
+  // within its 500 m radius, and the HUD counts all of them).
+  const ranked = [];
+  for (const rec of aiCars.values()) {
+    if (!rec.target) continue;
+    const dx = rec.target.sx - cx - car.x;
+    const dz = -rec.target.sy - cz - car.z;
+    ranked.push({ rec, d2: dx * dx + dz * dz });
+  }
+  ranked.sort((a, b) => a.d2 - b.d2);
+  const shown = new Set(ranked.slice(0, TRAFFIC_MAX_VISIBLE).map((item) => item.rec));
   for (const rec of aiCars.values()) {
     if (!rec.target) { rec.mesh.visible = false; continue; }
+    if (!shown.has(rec)) { rec.mesh.visible = false; rec.seen = false; continue; }
     const t = rec.target;
     const tx = t.sx - cx;
     const tz = -t.sy - cz;
     const yaw = -t.ang * Math.PI / 180;
-    // centre the body behind SUMO's front-bumper reference point
-    const bx = tx + Math.sin(yaw) * AI.bumperOffset;
-    const bz = tz + Math.cos(yaw) * AI.bumperOffset;
+    // Centre each body behind SUMO's front-bumper reference point using its
+    // own measured half-length, so nose and tail line up with the sim car.
+    const halfLength = rec.halfLength || AI.bumperOffset;
+    const bx = tx + Math.sin(yaw) * halfLength;
+    const bz = tz + Math.cos(yaw) * halfLength;
     if (!rec.seen) {
       rec.mesh.position.set(bx, 0, bz);
       rec.mesh.rotation.y = yaw;
@@ -473,14 +733,19 @@ function updateAiTraffic(dt) {
       d = Math.atan2(Math.sin(d), Math.cos(d));
       rec.mesh.rotation.y += d * k;
     }
+    if (rec.wheels?.length) {
+      const spin = (t.v || 0) * dt / (rec.wheelRadius || 0.34);
+      for (const wheel of rec.wheels) wheel.rotation.x += spin;
+    }
     if (state.height) {
       const px = rec.mesh.position.x; const pz = rec.mesh.position.z;
       const fx = -Math.sin(rec.mesh.rotation.y); const fz = -Math.cos(rec.mesh.rotation.y);
-      const hf = state.height.at(px + fx * 1.8, pz + fz * 1.8);
-      const hb = state.height.at(px - fx * 1.8, pz - fz * 1.8);
+      const axleHalf = rec.axleHalf || 1.8;
+      const hf = state.height.at(px + fx * axleHalf, pz + fz * axleHalf);
+      const hb = state.height.at(px - fx * axleHalf, pz - fz * axleHalf);
       rec.mesh.position.y = (hf + hb) / 2 + 0.02;
       rec.mesh.rotation.order = 'YXZ';
-      rec.mesh.rotation.x += (Math.atan2(hf - hb, 3.6) - rec.mesh.rotation.x) * k;   // nose up when climbing
+      rec.mesh.rotation.x += (Math.atan2(hf - hb, axleHalf * 2) - rec.mesh.rotation.x) * k;   // nose up when climbing
     } else {
       rec.mesh.position.y = 0.02;
     }
@@ -488,11 +753,12 @@ function updateAiTraffic(dt) {
   }
 }
 
+loadTrafficTemplates();
 connectAiTraffic();
 updateAiHud();
 
 // Debug hooks (harmless): inspect traffic/state from the console.
-window.__aiTraffic = { cars: aiCars, AI, group: aiTraffic };
+window.__aiTraffic = { cars: aiCars, AI, group: aiTraffic, update: updateAiTraffic };
 window.__viewerState = () => state;
 
 
@@ -2407,7 +2673,11 @@ async function setupXR() {
 // ---------------------------------------------------------------------------
 const clock = new THREE.Clock();
 function tick() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const rawDt = clock.getDelta();
+  const dt = Math.min(rawDt, 0.05);
+  // Traffic smoothing uses the real frame time (soft-capped) so packed models
+  // don't fall behind SUMO at low frame rates like the capped ego physics does.
+  const trafficDt = Math.min(rawDt, 0.25);
 
   if (state.mode === 'drive') {
     gatherInput(dt);
@@ -2431,7 +2701,7 @@ function tick() {
     controls.update();
   }
 
-  updateAiTraffic(dt);
+  updateAiTraffic(trafficDt);
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(tick);
