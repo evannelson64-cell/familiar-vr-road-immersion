@@ -5,22 +5,23 @@ A browser-based 3D sample of a neighborhood in **Yorkville, Illinois**, built wi
 data. The public build omits the exact street address and the Esri comparison
 image; the map itself is centered on the same neighborhood.
 
-Version **v0.5.3** replaces the placeholder AI traffic boxes with five realistic
-CC0 vehicle models (saloon, hatchback, SUV, pickup and van) that are anchored to
-SUMO's front-bumper position, aligned nose-first with the lane, and optimised for
-VR draw calls. The working v0.5.2 baseline is frozen on the `stable-working`
-branch and the [`v0.5.2` release](https://github.com/evannelson64-cell/familiar-vr-road-immersion/releases/tag/v0.5.2).
+Version **v0.5.7** adds a playable **mock delivery mode**: order and bag
+matching at Tuma Street Kitchen, walking to and from the car, trunk loading, a
+highlighted real house footprint with a floating address, a north-up minimap,
+and payout confirmation. It also replaces the map's baked low-poly trees with
+**two instanced medium-poly variations** (broadleaf and conifer), and moves the
+cockpit speed display down onto the centre dash in front of the centre air vents
+so it no longer covers the windscreen.
 
-Version **v0.4.0** replaces the blocky car and cockpit with detailed CC0
-models: a modern electric hatchback outside and a charcoal cabin inside, complete
-with a steering wheel that turns with the G29 and a live speed screen on its
-centre touchscreen. It builds on **v0.3.1**, which added lane markings painted
-from the OSM road data and made the cockpit wheel turn by exactly the G29's
-physical angle; **v0.3.0**, which added Logitech G29 driving in VR, an A/G toggle
-back to the Quest controllers and keyboard, and a 6DOF seat trim that lines the
-virtual wheel up with the physical one; and **v0.2.0**, which added drive mode
-and an immersive Meta Quest cockpit and expanded the map from 800 m × 800 m to
-**1600 m × 1600 m** (4× the area).
+Previous releases: **v0.5.6** raised AI traffic pace 1.8× and made steering
+physics 1.5× more responsive without changing the visual wheel; **v0.5.5** and
+**v0.5.4** fixed AI car orientation and clipped traffic roofs; **v0.5.3**
+replaced the placeholder AI traffic boxes with five realistic CC0 vehicle models
+(saloon, hatchback, SUV, pickup and van); and **v0.4.0** replaced the blocky car
+and cockpit with detailed CC0 models (a modern electric hatchback outside and a
+charcoal cabin inside). The working v0.5.2 baseline is frozen on the
+`stable-working` branch and the
+[`v0.5.2` release](https://github.com/evannelson64-cell/familiar-vr-road-immersion/releases/tag/v0.5.2).
 
 ## Open the preview
 
@@ -90,6 +91,7 @@ An orange pin marks the house on Tuma Road.
 | `W` / `↑` | Accelerate |
 | `S` / `↓` | Brake, then reverse at a standstill |
 | `A` / `D` / `←` / `→` | Steer left / right |
+| `E` | Interact with a delivery prompt |
 | `Space` | Handbrake |
 | `R` | Reset the car to the spawn point |
 | `C` | Toggle chase / hood camera |
@@ -101,6 +103,33 @@ building or tree would block the view.
 
 A standard gamepad also works: left stick steers, right trigger accelerates, left
 trigger brakes.
+
+### Mock delivery mode
+
+Press **Start delivery** in the right-hand panel, or open the viewer with
+`?mode=delivery`. The panel on the left shows the order number, the matching bag
+number, the customer address, the current objective, the distance to it, and a
+north-up minimap; a cyan ribbon on the road marks the route and a beacon marks
+the current target.
+
+1. Drive to **Tuma Street Kitchen**, stop near the parking pad and press `E` to
+   get out.
+2. Walk to the pickup counter. Three bags sit on the counter, each with a
+   floating number. Stand close to and face the bag that matches your order and
+   press `E`; the nearest bag in view is selected. Choosing a wrong bag shows a
+   warning and leaves it on the counter.
+3. Carry the bag to the back of the car and press `E` to load the trunk. Walk to
+   the driver's door and press `E` to get back in.
+4. Drive to the highlighted house — its real footprint is outlined in yellow,
+   its house number floats above it and its porch is ringed. Stop nearby, press
+   `E` to exit, take the bag from the trunk with `E`, and carry it to the porch.
+5. Press `E` at the door to leave the order. The payout is shown, the highlight
+   turns green, and **New order** starts the next run.
+
+On foot on desktop, `W`/`S` (or `↑`/`↓`) walk, `A`/`D` strafe, `←`/`→` turn,
+and dragging the pointer looks around. In VR while on foot, the left stick
+walks/strafes, the right stick turns, and `A` interacts with the delivery
+prompt. A small delivery HUD is attached to the headset rig in VR.
 
 ### Meta Quest / WebXR
 
@@ -118,9 +147,11 @@ wheel, and a live speed display on the dash.
 | Right thumbstick ↑ / ↓ | Accelerate / brake (fallback when triggers are not used) |
 | `Y` (left controller) | Re-seat around your head and clear the seat trim |
 | `B` (right controller) | Reset the car to the spawn point |
-| `A` (right controller) | Switch between the G29 wheel and the Quest controllers |
+| `A` (right controller) | Interact when a delivery prompt is showing; otherwise switch between the G29 wheel and the Quest controllers |
 | Hold `X` + left stick | Slide the seat sideways / fore-aft to line the virtual wheel up with the real G29 |
 | Hold `X` + right stick ↑ / ↓ | Raise / lower the seat |
+| Left stick (on foot in delivery) | Walk / strafe |
+| Right stick ← / → (on foot in delivery) | Turn |
 
 The thumbstick fallback means the car is still drivable while seated or if the
 wheel is hard to reach. The cockpit is built inside the viewer, so there is no
@@ -238,13 +269,32 @@ still kept beside the files):
 - **Interior** — `modern-car-interior-light.glb` (20,470 tris, 1K textures) is
   recoloured lavender→charcoal into `modern-car-interior-charcoal.glb` by
   `recolor_interior.py`. The cabin is VR-only and replaces the procedural
-  dashboard; its steering wheel tracks the G29 angle, a red 12 o'clock marker
-  keeps the angle readable, and the cockpit speed display is drawn onto the
-  model's centre touchscreen.
+  dashboard; its steering wheel tracks the G29 angle and a red 12 o'clock marker
+  keeps the angle readable. The live speed display sits on a small panel low on
+  the centre stack, in front of the centre air vents, instead of across the
+  windscreen or the model's centre touchscreen. The procedural fallback cockpit
+  puts the same display on top of the centre dash below the windscreen line.
 
 Both loads are best-effort: if either file is missing, the original procedural
 car and cockpit stay in place so the simulator is always drivable.
 `assets/car/preview.html` shows both models side by side for inspection.
+
+### Medium-poly trees
+
+The map GLB's baked low-poly `trees` mesh is hidden at load and replaced at
+runtime by two procedural, vertex-coloured tree geometries built in
+`index.html`:
+
+- **Broadleaf** (~422 triangles): a tapered trunk with three limbs and four
+  faceted leaf clusters in varied greens (about 70% of trees).
+- **Conifer** (~228 triangles): a trunk and five stacked cone tiers (about 30%).
+
+Two `InstancedMesh` pools render the nearest 720 trees within 420 m, reusing the
+sidecar's 7,865 real canopy positions and heights. The pools refresh as the
+camera, car or walking player moves, use one `MeshLambertMaterial` per variant
+(two draw calls total), and exclude the area around the restaurant kiosk and
+parking pad. Tree trunks still collide with the car through the existing
+`TreeField`.
 
 ### AI traffic vehicles
 
@@ -374,9 +424,10 @@ The layout is recognizable from satellite imagery:
 - the Fox River along the south and north-east edges.
 
 Building footprints and roads come straight from OpenStreetMap, so their placement
-is as good as OSM's data. The weakest part is vegetation: all trees are
-conifer-shaped, so the result reads more "pine forest" than "Yorkville". Illinois
-is mostly deciduous.
+is as good as OSM's data. The baked model's placeholder trees are conifer-shaped,
+so the viewer hides them at runtime and draws two medium-poly variations instead
+(broadleaf ~70%, conifer ~30%), which reads closer to Illinois' mostly deciduous
+tree cover.
 
 ## About the baked look
 

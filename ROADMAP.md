@@ -1,8 +1,9 @@
 # Yorkville delivery simulator — feature roadmap
 
-Status after **v0.5.3** (`6cafa7f`): the desktop shortcut, G29 input, WebXR
-cockpit, SUMO traffic bridge, detailed CC0 ego car/cabin, lane markings and
-detailed AI traffic fleet are working. **v0.5.2** (`9d7ee52`) is frozen on
+Status after **v0.5.7**: the desktop shortcut, G29 input, WebXR cockpit, SUMO
+traffic bridge, detailed CC0 ego car/cabin, lane markings, detailed AI traffic
+fleet, medium-poly trees, repositioned centre-dash speed display and the mock
+delivery loop (D1–D3 below) are working. **v0.5.2** (`9d7ee52`) is frozen on
 `stable-working`.
 
 This document scopes the four requested directions:
@@ -59,7 +60,11 @@ Order offered in phone app
 - **D4 — Polish (3–5 days):** optional restaurant interior, better porch
   dressing, customer/driver dialogue, audio cues, minimap polish, edge cases.
 
-An end-to-end playable MVP is **D1–D3**; polish and interiors come after it.
+An end-to-end playable mock MVP (D1–D3) shipped in **v0.5.7**: sidecar road
+graph with segment splitting and edge snapping, order/bag matching, walking,
+trunk loading, a real house-footprint highlight with address, minimap, route
+ribbon/beacon, and desktop + VR controls. D4 polish (restaurant interior,
+customer dialogue, audio, better porch dressing) remains open.
 
 ---
 
