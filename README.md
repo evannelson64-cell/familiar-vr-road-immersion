@@ -6,7 +6,8 @@ data. The public build omits the exact street address and the Esri comparison
 image; the map itself is centered on the same neighborhood.
 
 Version **v0.5.7** adds a playable **mock delivery mode**: order and bag
-matching at Tuma Street Kitchen, walking to and from the car, trunk loading, a
+matching at Tuma Street Kitchen, walking to and from the car, magnetic
+back-seat bag slots, a
 highlighted real house footprint with a floating address, a north-up minimap,
 and payout confirmation. It also replaces the map's baked low-poly trees with
 **two instanced medium-poly variations** (broadleaf and conifer), and moves the
@@ -92,6 +93,7 @@ An orange pin marks the house on Tuma Road.
 | `S` / `↓` | Brake, then reverse at a standstill |
 | `A` / `D` / `←` / `→` | Steer left / right |
 | `E` | Interact with a delivery prompt |
+| `F` | Get back in the car (on foot in delivery) |
 | `Space` | Handbrake |
 | `R` | Reset the car to the spawn point |
 | `C` | Toggle chase / hood camera |
@@ -112,24 +114,29 @@ number, the customer address, the current objective, the distance to it, and a
 north-up minimap; a cyan ribbon on the road marks the route and a beacon marks
 the current target.
 
-1. Drive to **Tuma Street Kitchen**, stop near the parking pad and press `E` to
-   get out.
-2. Walk to the pickup counter. Three bags sit on the counter, each with a
-   floating number. Stand close to and face the bag that matches your order and
-   press `E`; the nearest bag in view is selected. Choosing a wrong bag shows a
-   warning and leaves it on the counter.
-3. Carry the bag to the back of the car and press `E` to load the trunk. Walk to
-   the driver's door and press `E` to get back in.
+1. Drive slowly into the orange **PARK HERE** ring at **Tuma Street Kitchen** —
+   you step out automatically, facing the counter.
+2. Walk to the pickup counter (left stick in VR, `WASD` on desktop). Three bags
+   sit on the counter with floating numbers, handles below eye height. Squeeze
+   either grip near a handle to grab it magnetically (desktop: `E`). Any bag
+   can be grabbed; the panel tells you if it matches your order.
+3. Carry the bag to the car and release the grip near the three white
+   back-seat rectangles — it snaps into the nearest free slot. Any bag fits
+   any slot, in any order. **Get in car** (panel button, `B` in VR, `F` on
+   desktop) always puts you back in the driver's seat, snapping a carried bag
+   into a slot on the way in.
 4. Drive to the highlighted house — its real footprint is outlined in yellow,
-   its house number floats above it and its porch is ringed. Stop nearby, press
-   `E` to exit, take the bag from the trunk with `E`, and carry it to the porch.
+   its house number floats above it and its porch is ringed. Slow down near it
+   and you step out automatically; grab the order bag from the back seat and
+   carry it to the porch.
 5. Press `E` at the door to leave the order. The payout is shown, the highlight
    turns green, and **New order** starts the next run.
 
 On foot on desktop, `W`/`S` (or `↑`/`↓`) walk, `A`/`D` strafe, `←`/`→` turn,
 and dragging the pointer looks around. In VR while on foot, the left stick
-walks/strafes, the right stick turns, and `A` interacts with the delivery
-prompt. A small delivery HUD is attached to the headset rig in VR.
+walks/strafes, the right stick turns, either grip squeezes to grab/release a
+bag handle, `A` interacts with the delivery prompt, and `B` gets back in the
+car. A small delivery HUD is attached to the headset rig in VR.
 
 ### Meta Quest / WebXR
 
@@ -146,7 +153,7 @@ wheel, and a live speed display on the dash.
 | Left or right thumbstick ← / → | Steer (fallback when no hand is on the wheel) |
 | Right thumbstick ↑ / ↓ | Accelerate / brake (fallback when triggers are not used) |
 | `Y` (left controller) | Re-seat around your head and clear the seat trim |
-| `B` (right controller) | Reset the car to the spawn point |
+| `B` (right controller) | Reset the car to the spawn point; on foot in delivery, get back in the car |
 | `A` (right controller) | Interact when a delivery prompt is showing; otherwise switch between the G29 wheel and the Quest controllers |
 | Hold `X` + left stick | Slide the seat sideways / fore-aft to line the virtual wheel up with the real G29 |
 | Hold `X` + right stick ↑ / ↓ | Raise / lower the seat |
