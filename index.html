@@ -150,7 +150,7 @@
     <div class="dlv-order"><b id="dlvTitle">Order #2047</b> · <span id="dlvBag">Bag #2 of 3</span><div class="dlv-sub" id="dlvAddress">Tuma Street Kitchen → Tuma Rd</div></div>
     <ul class="dlv-steps" id="dlvSteps"></ul>
     <div class="dlv-prompt idle" id="dlvPrompt">…</div>
-    <div class="dlv-meta"><span id="dlvDist">—</span><button id="dlvAgain" hidden>New order</button></div>
+    <div class="dlv-meta"><span id="dlvDist">—</span><button id="dlvExitBtn" style="display:none">Exit car</button><button id="dlvAgain" hidden>New order</button></div>
   </div>
   <div id="toast"></div>
   <div id="driveHud" class="panel" hidden>
@@ -206,6 +206,7 @@ const dlvSteps = document.getElementById('dlvSteps');
 const dlvPrompt = document.getElementById('dlvPrompt');
 const dlvDist = document.getElementById('dlvDist');
 const dlvAgain = document.getElementById('dlvAgain');
+const dlvExitBtn = document.getElementById('dlvExitBtn');
 const toastEl = document.getElementById('toast');
 const btnDelivery = document.getElementById('btnDelivery');
 let toastTimer = 0;
@@ -4715,6 +4716,12 @@ function updateDeliveryUI(force = false) {
   dlvDist.textContent = target
     ? `${Math.round(distance)} m to ${target.label}`
     : (delivery.delivered ? 'Delivered ✓' : '—');
+  if (dlvExitBtn) {
+    const nearKiosk = dist2D(car, delivery.sites.kiosk.parking) < 8;
+    const showExit = !delivery.onFoot && nearKiosk
+      && (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup');
+    dlvExitBtn.style.display = showExit ? 'block' : 'none';
+  }
   if (delivery.vrHud) drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target);
 }
 
