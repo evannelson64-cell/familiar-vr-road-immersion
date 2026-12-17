@@ -84,7 +84,7 @@
     background: rgba(53,214,255,.14); border: 1px solid rgba(53,214,255,.35); color: #bcecff;
   }
   .dlv-pill.done { background: rgba(74,222,128,.15); border-color: rgba(74,222,128,.4); color: #b8f5cb; }
-  .dlv-order b { font-size: 14px; color: #fff; }
+  .dlv-order b { font-size: 14px; color: var(--dlv-accent, #fff); }
   .dlv-order .dlv-sub { color: #aebed0; font-size: 11px; margin-top: 1px; }
   .dlv-steps { list-style: none; margin: 1px 0 0; padding: 0; display: grid; gap: 3px; }
   .dlv-steps li {
@@ -95,10 +95,6 @@
   .dlv-steps li.active::before { content: '●'; color: #35d6ff; }
   .dlv-steps li.done { color: #7fc598; }
   .dlv-steps li.done::before { content: '✓'; color: #4ade80; }
-  #dlvMap {
-    width: 100%; height: 172px; display: block; border-radius: 8px;
-    background: #0a121c; border: 1px solid rgba(255,255,255,.1);
-  }
   .dlv-prompt {
     min-height: 30px; padding: 7px 9px; border-radius: 8px; font-size: 11.5px; line-height: 1.35;
     background: rgba(53,214,255,.1); border: 1px solid rgba(53,214,255,.25); color: #dff5ff;
@@ -126,7 +122,6 @@
     #driveHud { min-width: 0; width: calc(100vw - 28px); gap: 12px; bottom: 12px; }
     #driveHud .help { display: none; }
     #deliveryPanel { width: 250px; top: 118px; }
-    #dlvMap { height: 140px; }
   }
 </style>
 </head>
@@ -138,7 +133,7 @@
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
     <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>E</b> interact · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard</div>
-    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers · <b>A</b> interact / G29 · <b>hold X + stick</b> align seat · <b>Y</b> reseat · <b>B</b> reset</div>
+    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers · on foot: <b>left stick</b> walk · <b>right stick</b> turn · <b>squeeze grip</b> grab/release bag · <b>A</b> interact · <b>hold X + stick</b> align seat · <b>Y</b> reseat · <b>B</b> reset</div>
   </div>
   <div id="buttons" class="panel">
     <button id="btnDrive" class="primary">Drive</button>
@@ -151,10 +146,9 @@
     <div id="vr"></div>
   </div>
   <div id="deliveryPanel" class="panel" hidden>
-    <div class="dlv-top"><span class="dlv-kicker">MOCK DELIVERY</span><span class="dlv-pill" id="dlvStage">To restaurant</span></div>
-    <div class="dlv-order"><b id="dlvTitle">Order #2047</b> · <span id="dlvBag">Bag #2 of 3</span><div class="dlv-sub" id="dlvAddress">Tuma Street Kitchen → 1428 Tuma Rd</div></div>
+    <div class="dlv-top"><span class="dlv-kicker">TUMA DRIVER APP</span><span class="dlv-pill" id="dlvStage">To restaurant</span></div>
+    <div class="dlv-order"><b id="dlvTitle">Order #2047</b> · <span id="dlvBag">Bag #2 of 3</span><div class="dlv-sub" id="dlvAddress">Tuma Street Kitchen → Tuma Rd</div></div>
     <ul class="dlv-steps" id="dlvSteps"></ul>
-    <canvas id="dlvMap" width="520" height="340"></canvas>
     <div class="dlv-prompt idle" id="dlvPrompt">…</div>
     <div class="dlv-meta"><span id="dlvDist">—</span><button id="dlvAgain" hidden>New order</button></div>
   </div>
@@ -209,7 +203,6 @@ const dlvTitle = document.getElementById('dlvTitle');
 const dlvBag = document.getElementById('dlvBag');
 const dlvAddress = document.getElementById('dlvAddress');
 const dlvSteps = document.getElementById('dlvSteps');
-const dlvMap = document.getElementById('dlvMap');
 const dlvPrompt = document.getElementById('dlvPrompt');
 const dlvDist = document.getElementById('dlvDist');
 const dlvAgain = document.getElementById('dlvAgain');
@@ -2745,9 +2738,12 @@ function addRoadMarkings(sidecar, offset, heightAt, parent) {
 
 // ---------------------------------------------------------------------------
 // Mock delivery mode: road graph + routing, mock restaurant, numbered bags,
-// trunk loading, walking, minimap and house-number highlighting.
+// trunk loading, walking, VR grab handles, animated road-ribbon navigation,
+// random real-house drop-offs and order verification.
 // ---------------------------------------------------------------------------
 const WALK_EYE_HEIGHT = 1.65;
+const VR_BAG_REACH = 1.05;
+const DELIVERY_ACCENTS = ['#ffd54a', '#35d6ff', '#ff9a5c', '#b99cff', '#5cf0b0'];
 const DELIVERY_STEPS = [
   'Pick up the order at Tuma Street Kitchen',
   'Match the bag number and load the trunk',
@@ -2760,11 +2756,13 @@ const delivery = {
   order: null,
   orderSeq: 2047,
   sites: null,
+  houseCandidates: [],
+  accent: DELIVERY_ACCENTS[0],
   graph: null,
-  mapRoads: null,
   bags: [],
   bagInTrunk: false,
   pickedBag: null,
+  dropped: null,
   delivered: false,
   onFoot: false,
   walker: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
@@ -2778,6 +2776,8 @@ const delivery = {
   beaconRing: null,
   beaconPillar: null,
   ribbon: null,
+  ribbonTex: null,
+  ribbonMat: null,
   route: [],
   routeTargetKey: '',
   routeTime: 0,
@@ -2785,13 +2785,16 @@ const delivery = {
   routeZ: NaN,
   prompt: null,
   uiTimer: 0,
-  mapTimer: 0,
   uiSignature: '',
   vrHud: null,
   vrHudCanvas: null,
   vrHudTex: null,
   vrHudSignature: '',
   walkDrag: null,
+  grabGrip: null,
+  grabHand: null,
+  vrHoverBag: null,
+  previousSqueeze: { left: false, right: false },
 };
 
 function dist2D(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
@@ -2858,13 +2861,28 @@ function createBagGroup(number) {
   const group = new THREE.Group();
   const paper = new THREE.MeshStandardMaterial({ color: 0xc7955f, roughness: 0.95 });
   const paperDark = new THREE.MeshStandardMaterial({ color: 0xa97848, roughness: 0.95 });
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: 0x8a5c30, roughness: 0.72, metalness: 0.05, emissive: 0x000000,
+  });
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.24), paper);
   body.position.y = 0.21;
   const fold = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.06, 0.25), paperDark);
   fold.position.y = 0.44;
-  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.016, 5, 14, Math.PI), paperDark);
-  handle.position.y = 0.46;
-  group.add(body, fold, handle);
+  // Two arched carry handles, front and back, so the bag reads as a paper
+  // takeout bag and gives the VR hand a clear grab target.
+  const handleGeo = new THREE.TorusGeometry(0.088, 0.018, 6, 16, Math.PI);
+  const handleFront = new THREE.Mesh(handleGeo, handleMat);
+  handleFront.position.set(0, 0.46, 0.07);
+  const handleBack = new THREE.Mesh(handleGeo, handleMat);
+  handleBack.position.set(0, 0.46, -0.07);
+  // Soft glow ring shown only when a VR controller is close enough to grab.
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0x7fe7ff, transparent: true, opacity: 0,
+  });
+  const glow = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.012, 6, 22), glowMat);
+  glow.position.y = 0.46;
+  glow.visible = false;
+  group.add(body, fold, handleFront, handleBack, glow);
   const labelTex = makeBagLabelTexture(number, false);
   const label = new THREE.Mesh(
     new THREE.PlaneGeometry(0.21, 0.21),
@@ -2880,7 +2898,7 @@ function createBagGroup(number) {
   sprite.position.set(0, 0.86, 0);
   sprite.scale.set(1.15, 1.15, 1);
   group.add(sprite);
-  group.userData = { labelTex, spriteTex };
+  group.userData = { labelTex, spriteTex, sprite, handleMat, handleFront, handleBack, glow, glowMat, number };
   return group;
 }
 
@@ -3296,8 +3314,10 @@ function buildDeliverySites() {
   kiosk.parkingPoint = siteLocal(kiosk, 0, 0, -(k.off - 4.5));
   kiosk.parkingPoint.y = state.height.at(kiosk.parkingPoint.x, kiosk.parkingPoint.z);
 
-  // --- Customer house: actual building footprint near Tuma Road further on.
-  let houseChoice = null;
+  // --- Customer houses: collect real building footprints near Tuma Road.
+  // Each order picks a random one, so the address and house number vary run
+  // to run and always match the mock app order card.
+  const houseByKey = new Map();
   for (const s of enriched) {
     if (s.proj < 90 || s.proj > 340) continue;
     const fromKiosk = Math.hypot(s.x - kx, s.z - kz);
@@ -3315,18 +3335,23 @@ function buildDeliverySites() {
         if (Math.hypot(comp.center.x - kx, comp.center.z - kz) < 45) continue;
         const ratio = Math.max(comp.width, comp.depth) / Math.min(comp.width, comp.depth);
         if (ratio > 2.6) continue;
+        const key = `${Math.round(comp.center.x / 2)}:${Math.round(comp.center.z / 2)}`;
         const score = pref + Math.abs(off - 18) * 0.4 + Math.abs(ratio - 1.2) * 4;
-        if (!houseChoice || score < houseChoice.score) {
-          houseChoice = { s, side, off, comp, score };
+        const prev = houseByKey.get(key);
+        if (!prev || score < prev.score) {
+          houseByKey.set(key, { s, side, off, comp, score });
         }
       }
     }
   }
-  let house;
-  if (houseChoice) {
-    const comp = houseChoice.comp;
+  const houseChoices = [...houseByKey.values()].sort((a, b) => a.score - b.score);
+
+  const usedNumbers = new Set();
+  const houseCandidates = [];
+  for (const choice of houseChoices.slice(0, 16)) {
+    const comp = choice.comp;
     const center = { x: comp.center.x, z: comp.center.z };
-    const uxRaw = houseChoice.s.x - center.x; const uzRaw = houseChoice.s.z - center.z;
+    const uxRaw = choice.s.x - center.x; const uzRaw = choice.s.z - center.z;
     const ul = Math.hypot(uxRaw, uzRaw) || 1;
     const ux = uxRaw / ul; const uz = uzRaw / ul;
     let porch = { x: center.x + ux * 6, z: center.z + uz * 6 };
@@ -3340,48 +3365,46 @@ function buildDeliverySites() {
       }
     }
     const seed = Math.abs(Math.sin(center.x * 0.137 + center.z * 0.311) * 9999);
-    const number = 1200 + (Math.floor(seed) % 380) * 2;
-    house = {
+    let number = 1200 + (Math.floor(seed) % 380) * 2;
+    while (usedNumbers.has(number)) number += 2;
+    usedNumbers.add(number);
+    houseCandidates.push({
       center: { x: center.x, z: center.z, y: state.height.at(center.x, center.z) },
       minX: comp.minX, maxX: comp.maxX, minZ: comp.minZ, maxZ: comp.maxZ,
       width: comp.width, depth: comp.depth,
       porch: { x: porch.x, z: porch.z, y: state.height.at(porch.x, porch.z) },
-      roadPoint: { x: houseChoice.s.x, z: houseChoice.s.z },
+      roadPoint: { x: choice.s.x, z: choice.s.z, y: state.height.at(choice.s.x, choice.s.z) },
       front: { x: ux, z: uz },
       number,
       address: `${number} Tuma Rd`,
       street: 'TUMA RD',
       fake: false,
-    };
-  } else {
+    });
+  }
+  if (!houseCandidates.length) {
     const s = enriched.reduce((best, cur) => (Math.abs(cur.proj - 150) < Math.abs(best.proj - 150) ? cur : best));
     const side = -1; const off = 16;
     const cx = s.x + s.nx * side * off; const cz = s.z + s.nz * side * off;
     const ux = s.x - cx; const uz = s.z - cz;
     const ul = Math.hypot(ux, uz) || 1;
     const px = s.x + s.nx * side * 4.5; const pz = s.z + s.nz * side * 4.5;
-    house = {
+    houseCandidates.push({
       center: { x: cx, z: cz, y: state.height.at(cx, cz) },
       minX: cx - 5, maxX: cx + 5, minZ: cz - 4.5, maxZ: cz + 4.5,
       width: 10, depth: 9,
       porch: { x: px, z: pz, y: state.height.at(px, pz) },
-      roadPoint: { x: s.x, z: s.z },
+      roadPoint: { x: s.x, z: s.z, y: state.height.at(s.x, s.z) },
       front: { x: ux / ul, z: uz / ul },
       number: 1428,
       address: '1428 Tuma Rd',
       street: 'TUMA RD',
       fake: true,
-    };
+    });
   }
-  house.roadPoint.y = state.height.at(house.roadPoint.x, house.roadPoint.z);
-
+  delivery.houseCandidates = houseCandidates;
+  const house = houseCandidates[0];
   delivery.sites = { kiosk, house };
   delivery.graph = new RoadGraph(sidecar, offset);
-  delivery.mapRoads = (sidecar.roads || []).map((r) => ({
-    width: r.width ?? 7,
-    cls: r.class || '',
-    pts: (r.points || []).map((p) => [p[0] - offset.x, p[1] - offset.z]),
-  }));
   return true;
 }
 
@@ -3447,7 +3470,9 @@ function buildKioskVisual(site) {
     delivery.bags.push({
       number, mesh: bag, local,
       world: { x: p.x, y: p.y, z: p.z },
+      counterWorld: { x: p.x, y: p.y, z: p.z },
       active: true,
+      dropped: false,
     });
   });
 
@@ -3456,12 +3481,24 @@ function buildKioskVisual(site) {
   return group;
 }
 
-function buildHouseVisual(site) {
+function disposeObject3D(root) {
+  if (!root) return;
+  root.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+    for (const mat of mats) {
+      if (mat.map) mat.map.dispose();
+      mat.dispose();
+    }
+  });
+}
+
+function buildHouseVisual(site, accent = '#ffd54a') {
   const group = new THREE.Group();
   group.name = 'delivery-house-highlight';
   const w = site.width + 1.0; const d = site.depth + 1.0;
   const h = 6.4;
-  const lineMat = new THREE.LineBasicMaterial({ color: 0xffd54a, transparent: true, opacity: 0.9 });
+  const lineMat = new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.9 });
   const cage = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
     lineMat
@@ -3470,14 +3507,14 @@ function buildHouseVisual(site) {
   group.add(cage);
 
   const groundMat = new THREE.MeshBasicMaterial({
-    color: 0xffd54a, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false,
+    color: accent, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false,
   });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(w + 2.4, d + 2.4), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(site.center.x, site.center.y + 0.09, site.center.z);
   group.add(ground);
 
-  const label = makeSignSprite(String(site.number), `${site.street} · DROP-OFF`, '#ffd54a', 768, 256);
+  const label = makeSignSprite(String(site.number), `${site.street} · DROP-OFF`, accent, 768, 256);
   label.position.set(site.center.x, site.center.y + 10.4, site.center.z);
   label.scale.set(11.5, 3.85, 1);
   group.add(label);
@@ -3487,34 +3524,65 @@ function buildHouseVisual(site) {
   site.lineMat = lineMat;
   site.groundMat = groundMat;
   site.label = label;
+  site.accent = accent;
   delivery.houseGroup = group;
 
-  // Lit porch / doorstep marker.
+  // Lit porch / doorstep marker and a porch-level house-number plaque so the
+  // number is readable both from the street and once you walk up to the door.
   const porch = new THREE.Group();
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xffd54a, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
+    color: accent, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
   });
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.65, 0.95, 28), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(site.porch.x, site.porch.y + 0.1, site.porch.z);
   const post = new THREE.Mesh(
     new THREE.CylinderGeometry(0.075, 0.075, 2.1, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffd54a, transparent: true, opacity: 0.55, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.55, depthWrite: false })
   );
   post.position.set(site.porch.x, site.porch.y + 1.05, site.porch.z);
   const orb = new THREE.Mesh(
     new THREE.SphereGeometry(0.2, 12, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffe48a })
+    new THREE.MeshBasicMaterial({ color: accent })
   );
   orb.position.set(site.porch.x, site.porch.y + 2.15, site.porch.z);
-  porch.add(ring, post, orb);
+  const plaque = makeSignSprite(String(site.number), site.street, accent, 512, 256);
+  plaque.position.set(
+    site.porch.x + site.front.x * 0.12,
+    site.porch.y + 2.75,
+    site.porch.z + site.front.z * 0.12
+  );
+  plaque.scale.set(4.4, 2.2, 1);
+  porch.add(ring, post, orb, plaque);
   porch.visible = false;
   world.add(porch);
   site.porchGroup = porch;
   site.porchRing = ring;
   site.porchRingMat = ringMat;
   site.porchPost = post;
+  site.porchOrb = orb;
+  site.plaque = plaque;
   delivery.porchGroup = porch;
+}
+
+function selectDeliveryHouse(site, accent) {
+  if (!site || !delivery.sites) return;
+  for (const g of [delivery.houseGroup, delivery.porchGroup]) {
+    if (!g) continue;
+    world.remove(g);
+    disposeObject3D(g);
+  }
+  delivery.houseGroup = null;
+  delivery.porchGroup = null;
+  delivery.sites.house = site;
+  if (accent) delivery.accent = accent;
+  site.accent = delivery.accent;
+  buildHouseVisual(site, delivery.accent);
+  if (deliveryPanel) {
+    deliveryPanel.style.setProperty('--dlv-accent', delivery.accent);
+    deliveryPanel.style.borderColor = delivery.accent;
+  }
+  setDeliverySiteVisibility();
 }
 
 function buildDeliveryBeacon() {
@@ -3545,23 +3613,57 @@ function buildDeliveryBeacon() {
   delivery.beaconPillarMat = pillarMat;
 }
 
+function makeRouteChevronTexture() {
+  const tex = makeCanvasTexture(128, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    // Translucent lane wash with bright edge rails.
+    g.fillStyle = 'rgba(53,214,255,0.17)';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(140,240,255,0.92)';
+    g.fillRect(3, 0, 6, h);
+    g.fillRect(w - 9, 0, 6, h);
+    // Two large forward-pointing chevrons per tile.
+    g.strokeStyle = 'rgba(200,250,255,0.95)';
+    g.lineWidth = 17;
+    g.lineJoin = 'miter';
+    g.lineCap = 'butt';
+    for (const cy of [72, 200]) {
+      g.beginPath();
+      g.moveTo(24, cy + 34);
+      g.lineTo(64, cy - 6);
+      g.lineTo(104, cy + 34);
+      g.stroke();
+    }
+  });
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() ?? 1;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
 function setupDelivery() {
   if (delivery.sites) return;
   if (!buildDeliverySites()) return;
   const { kiosk, house } = delivery.sites;
 
   buildKioskVisual(kiosk);
-  buildHouseVisual(house);
+  buildHouseVisual(house, delivery.accent);
   buildDeliveryBeacon();
+  if (deliveryPanel) {
+    deliveryPanel.style.setProperty('--dlv-accent', delivery.accent);
+    deliveryPanel.style.borderColor = delivery.accent;
+  }
 
-  // Ground route ribbon.
+  // Highlighted-road navigation: an animated cyan ribbon with forward
+  // chevrons painted flat on the road surface.
   const ribbonGeom = new THREE.BufferGeometry();
-  delivery.ribbon = new THREE.Mesh(
-    ribbonGeom,
-    new THREE.MeshBasicMaterial({
-      color: 0x35d6ff, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false,
-    })
-  );
+  delivery.ribbonTex = makeRouteChevronTexture();
+  delivery.ribbonMat = new THREE.MeshBasicMaterial({
+    map: delivery.ribbonTex, transparent: true, opacity: 0.95,
+    side: THREE.DoubleSide, depthWrite: false, toneMapped: false,
+  });
+  delivery.ribbon = new THREE.Mesh(ribbonGeom, delivery.ribbonMat);
   delivery.ribbon.frustumCulled = false;
   delivery.ribbon.visible = false;
   world.add(delivery.ribbon);
@@ -3635,7 +3737,7 @@ function buildRouteRibbon(points) {
     return;
   }
   const samples = [];
-  const STEP = 3.0;
+  const STEP = 2.5;
   for (let i = 0; i + 1 < points.length; i += 1) {
     const a = points[i]; const b = points[i + 1];
     const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -3647,7 +3749,10 @@ function buildRouteRibbon(points) {
   }
   samples.push({ x: points[points.length - 1].x, z: points[points.length - 1].z });
   const verts = [];
-  const half = 0.9;
+  const uvs = [];
+  const half = 1.55;
+  const TILE = 7.5;
+  let dist = 0;
   for (let i = 0; i + 1 < samples.length; i += 1) {
     const a = samples[i]; const b = samples[i + 1];
     const dx = b.x - a.x; const dz = b.z - a.z;
@@ -3658,40 +3763,71 @@ function buildRouteRibbon(points) {
     const arx = a.x - nx * half; const arz = a.z - nz * half;
     const blx = b.x + nx * half; const blz = b.z + nz * half;
     const brx = b.x - nx * half; const brz = b.z - nz * half;
-    const aly = state.height.at(alx, alz) + 0.16;
-    const ary = state.height.at(arx, arz) + 0.16;
-    const bly = state.height.at(blx, blz) + 0.16;
-    const bry = state.height.at(brx, brz) + 0.16;
+    const aly = state.height.at(alx, alz) + 0.18;
+    const ary = state.height.at(arx, arz) + 0.18;
+    const bly = state.height.at(blx, blz) + 0.18;
+    const bry = state.height.at(brx, brz) + 0.18;
+    const v0 = dist / TILE; const v1 = (dist + len) / TILE;
     verts.push(
       alx, aly, alz, arx, ary, arz, brx, bry, brz,
       alx, aly, alz, brx, bry, brz, blx, bly, blz
     );
+    uvs.push(
+      0, v0, 1, v0, 1, v1,
+      0, v0, 1, v1, 0, v1
+    );
+    dist += len;
   }
   ribbon.geometry.dispose();
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   ribbon.geometry = geom;
-  ribbon.visible = !delivery.onFoot;
+  const target = currentTargetInfo();
+  ribbon.visible = Boolean(target?.road) && !delivery.delivered;
 }
 
 function currentTargetInfo() {
   if (!delivery.active || !delivery.sites) return null;
   const { kiosk, house } = delivery.sites;
   if (delivery.stage === 'done' || delivery.delivered) return null;
-  if (delivery.pickedBag && !delivery.bagInTrunk) {
-    const trunk = trunkPoint();
-    return { x: trunk.x, z: trunk.z, y: trunk.y, label: 'Your trunk', kind: 'trunk' };
-  }
-  if (delivery.bagInTrunk) {
-    return {
-      x: house.porch.x, z: house.porch.z, y: house.porch.y,
-      label: house.address, kind: 'house', road: house.roadPoint,
-    };
-  }
-  return {
+  const trunkTarget = () => {
+    const t = trunkPoint();
+    return { x: t.x, z: t.z, y: t.y, label: 'Your trunk', kind: 'trunk' };
+  };
+  const houseTarget = () => ({
+    x: house.porch.x, z: house.porch.z, y: house.porch.y,
+    label: house.address, kind: 'house', road: house.roadPoint,
+  });
+  const kioskTarget = () => ({
     x: kiosk.counter.x, z: kiosk.counter.z, y: kiosk.counter.y,
     label: kiosk.name, kind: 'kiosk', road: kiosk.roadPoint,
-  };
+  });
+  switch (delivery.stage) {
+    case 'to_restaurant':
+      return kioskTarget();
+    case 'pickup':
+      if (delivery.dropped?.bag) {
+        const b = delivery.dropped.bag.world;
+        return { x: b.x, z: b.z, y: b.y, label: `Bag #${delivery.dropped.bag.number}`, kind: 'kiosk' };
+      }
+      return {
+        x: kiosk.counter.x, z: kiosk.counter.z, y: kiosk.counter.y,
+        label: kiosk.name, kind: 'kiosk',
+      };
+    case 'load_trunk':
+      return trunkTarget();
+    case 'to_customer':
+      return houseTarget();
+    case 'unload':
+      return delivery.onFoot ? trunkTarget() : houseTarget();
+    case 'to_porch':
+      return houseTarget();
+    default:
+      if (delivery.pickedBag && !delivery.bagInTrunk) return trunkTarget();
+      if (delivery.bagInTrunk) return houseTarget();
+      return kioskTarget();
+  }
 }
 
 function setDeliverySiteVisibility() {
@@ -3701,8 +3837,12 @@ function setDeliverySiteVisibility() {
   if (delivery.kiosk) delivery.kiosk.visible = true;
   if (house.group) house.group.visible = active;
   if (house.porchGroup) house.porchGroup.visible = active && !delivery.delivered;
-  if (delivery.beacon) delivery.beacon.visible = active && Boolean(currentTargetInfo());
-  if (delivery.ribbon) delivery.ribbon.visible = active && !delivery.onFoot && delivery.route.length >= 2;
+  const target = currentTargetInfo();
+  if (delivery.beacon) delivery.beacon.visible = active && Boolean(target);
+  if (delivery.ribbon) {
+    delivery.ribbon.visible = active && !delivery.delivered
+      && delivery.route.length >= 2 && Boolean(target?.road);
+  }
   for (const bag of delivery.bags) bag.mesh.visible = active && bag.active;
   if (delivery.trunkBag) delivery.trunkBag.visible = active && delivery.bagInTrunk;
   if (delivery.deliveredBags) {
@@ -3711,10 +3851,12 @@ function setDeliverySiteVisibility() {
       if (mesh) mesh.visible = active && delivery.delivered && delivery.order && delivery.order.bag === n;
     }
   }
-  const color = delivery.delivered ? 0x4ade80 : 0xffd54a;
-  if (house.lineMat) house.lineMat.color.setHex(color);
-  if (house.groundMat) house.groundMat.color.setHex(color);
-  if (house.porchRingMat) house.porchRingMat.color.setHex(color);
+  const color = delivery.delivered ? '#4ade80' : (delivery.accent || '#ffd54a');
+  if (house.lineMat) house.lineMat.color.set(color);
+  if (house.groundMat) house.groundMat.color.set(color);
+  if (house.porchRingMat) house.porchRingMat.color.set(color);
+  if (house.porchPost) house.porchPost.material.color.set(color);
+  if (house.porchOrb) house.porchOrb.material.color.set(color);
 }
 
 function driverDoorPoint() {
@@ -3764,6 +3906,8 @@ function applyWalkingVisuals(onFoot) {
     if (carRoot.parent !== world) world.add(carRoot);
     cockpit.visible = false;
     carVisual.visible = true;
+    delivery.previousSqueeze.left = false;
+    delivery.previousSqueeze.right = false;
     if (vr.ghosts.left) vr.ghosts.left.visible = false;
     if (vr.ghosts.right) vr.ghosts.right.visible = false;
   } else {
@@ -3831,6 +3975,11 @@ function updateVrWalking(dt) {
   vr.lastControllers = controllers;
   if (controllers.right.primary && !vr.previousPrimary) deliveryInteract();
   vr.previousPrimary = controllers.right.primary;
+
+  // On foot the grip/squeeze buttons grab and release bag handles. A remains
+  // the explicit interact button (load trunk, take bag, enter car, deliver).
+  updateVrGrab(controllers);
+
   const lx = controllers.left.stickX; const ly = controllers.left.stickY;
   const fwd = Math.abs(ly) > 0.15 ? -ly : 0;
   const strafe = Math.abs(lx) > 0.15 ? lx : 0;
@@ -3840,7 +3989,182 @@ function updateVrWalking(dt) {
   if (!Number.isFinite(delivery.walker.y)) delivery.walker.y = 0;
 }
 
-function attachCarriedBag() {
+// ---------------------------------------------------------------------------
+// VR bag grabbing
+// ---------------------------------------------------------------------------
+const bagGrabScratch = new THREE.Vector3();
+const gripGrabScratch = new THREE.Vector3();
+
+function orderMatchesBag(bag) {
+  return Boolean(delivery.order && bag && bag.number === delivery.order.bag);
+}
+
+function bagCounterWorld(bag) {
+  return bag?.counterWorld || bag?.world || { x: 0, y: 0, z: 0 };
+}
+
+function bagHandleWorld(bag, out = bagGrabScratch) {
+  const mesh = bag?.dropped && delivery.carriedGroups[bag.number]
+    ? delivery.carriedGroups[bag.number]
+    : bag.mesh;
+  mesh.getWorldPosition(out);
+  out.y += 0.46;
+  return out;
+}
+
+function vrGripForSide(side) {
+  return vr.grips.find((g) => g.userData.handedness === side && g.visible)
+    || vr.grips.find((g) => g.userData.handedness === side)
+    || null;
+}
+
+function findReachableBag(grip) {
+  if (!grip) return null;
+  grip.getWorldPosition(gripGrabScratch);
+  let best = null; let bestD = VR_BAG_REACH;
+  for (const bag of delivery.bags) {
+    const pickable = bag.active || (bag.dropped && delivery.dropped?.bag === bag);
+    if (!pickable) continue;
+    const hp = bagHandleWorld(bag, new THREE.Vector3());
+    const d = gripGrabScratch.distanceTo(hp);
+    if (d < bestD) { bestD = d; best = bag; }
+  }
+  return best;
+}
+
+function setBagGrabGlow(bag, on) {
+  if (!bag) return;
+  const mesh = bag.dropped ? delivery.carriedGroups[bag.number] : bag.mesh;
+  const glow = mesh?.userData?.glow;
+  if (!glow) return;
+  glow.visible = Boolean(on);
+  if (glow.material) glow.material.opacity = on ? 0.95 : 0;
+  const handleMat = mesh.userData?.handleMat;
+  if (handleMat) handleMat.emissive.setHex(on ? 0x1b6f85 : 0x000000);
+  if (mesh.userData?.glowMat) mesh.userData.glowMat.opacity = on ? 0.95 : 0;
+}
+
+function updateVrGrab(controllers) {
+  if (!delivery.active || !delivery.onFoot || !renderer.xr.isPresenting) {
+    for (const bag of delivery.bags) setBagGrabGlow(bag, false);
+    delivery.vrHoverBag = null;
+    delivery.previousSqueeze.left = controllers.left.squeeze > 0.45;
+    delivery.previousSqueeze.right = controllers.right.squeeze > 0.45;
+    return;
+  }
+  // Holding: release when the holding grip is let go.
+  if (delivery.pickedBag && delivery.grabHand) {
+    const hand = delivery.grabHand;
+    const squeeze = controllers[hand]?.squeeze ?? 0;
+    const was = delivery.previousSqueeze[hand];
+    const isDown = squeeze > 0.45;
+    if (was && !isDown) {
+      releaseVrBag();
+    }
+  }
+  let hover = null;
+  for (const side of ['left', 'right']) {
+    const squeeze = controllers[side]?.squeeze ?? 0;
+    const isDown = squeeze > 0.55;
+    const was = delivery.previousSqueeze[side];
+    const grip = vrGripForSide(side);
+    if (!delivery.pickedBag) {
+      const bag = findReachableBag(grip);
+      if (bag) {
+        setBagGrabGlow(bag, true);
+        hover = bag;
+      }
+      if (bag && isDown && !was) {
+        if (!orderMatchesBag(bag)) {
+          showToast(`Wrong bag — order #${delivery.order.number} needs bag #${delivery.order.bag}, not #${bag.number}`, 'bad');
+        } else {
+          pickupDeliveryBag(bag, { grip, hand: side });
+        }
+      }
+    }
+    delivery.previousSqueeze[side] = isDown;
+  }
+  // Clear the glow on bags that are no longer in reach of either hand.
+  for (const bag of delivery.bags) {
+    if (bag !== hover) setBagGrabGlow(bag, false);
+  }
+  delivery.vrHoverBag = hover;
+}
+
+function releaseVrBag() {
+  const bag = delivery.pickedBag;
+  if (!bag) return;
+  const trunk = trunkPoint();
+  if (delivery.stage === 'load_trunk' && dist2D(delivery.walker, trunk) < 2.8) {
+    if (orderMatchesBag(bag)) {
+      loadDeliveryTrunk();
+      return;
+    }
+    showToast(`Wrong bag — order #${delivery.order.number} needs bag #${delivery.order.bag}`, 'bad');
+    return;
+  }
+  const kiosk = delivery.sites?.kiosk;
+  if (kiosk && delivery.stage === 'load_trunk' && dist2D(delivery.walker, bagCounterWorld(bag)) < 2.8) {
+    returnBagToCounter(bag);
+    return;
+  }
+  dropCarriedBag(bag);
+}
+
+function returnBagToCounter(bag) {
+  hideCarriedBags();
+  delivery.pickedBag = null;
+  delivery.dropped = null;
+  bag.dropped = false;
+  bag.active = true;
+  bag.world = { ...bagCounterWorld(bag) };
+  if (bag.mesh) bag.mesh.visible = Boolean(delivery.active);
+  if (bag.mesh?.userData) {
+    bag.mesh.userData.glow.visible = false;
+    bag.mesh.userData.glowMat.opacity = 0;
+    bag.mesh.userData.handleMat.emissive.setHex(0x000000);
+  }
+  if (delivery.stage === 'load_trunk') delivery.stage = 'pickup';
+  showToast(`Bag #${bag.number} returned to the counter`);
+  recomputeRoute(true);
+  setDeliverySiteVisibility();
+  updateDeliveryUI(true);
+}
+
+function dropCarriedBag(bag) {
+  const w = delivery.walker;
+  const fx = -Math.sin(w.yaw); const fz = -Math.cos(w.yaw);
+  let x = w.x + fx * 0.65; let z = w.z + fz * 0.65;
+  if (!canWalkerStand(x, z)) { x = w.x; z = w.z; }
+  const y = state.height ? state.height.at(x, z) : 0;
+  const mesh = delivery.carriedGroups[bag.number];
+  hideCarriedBags();
+  if (mesh) {
+    if (mesh.parent) mesh.parent.remove(mesh);
+    world.add(mesh);
+    mesh.position.set(x, y, z);
+    mesh.rotation.set(0, w.yaw + Math.PI, 0);
+    mesh.scale.setScalar(1);
+    if (mesh.userData?.sprite) mesh.userData.sprite.visible = true;
+    if (mesh.userData?.glow) {
+      mesh.userData.glow.visible = false;
+      mesh.userData.glowMat.opacity = 0;
+    }
+    if (mesh.userData?.handleMat) mesh.userData.handleMat.emissive.setHex(0x000000);
+    mesh.visible = true;
+  }
+  delivery.pickedBag = null;
+  delivery.dropped = { bag, mesh };
+  bag.dropped = true;
+  bag.active = false;
+  bag.world = { x, y, z };
+  showToast(`Bag #${bag.number} set down — squeeze near its handle to pick it up again`);
+  recomputeRoute(true);
+  setDeliverySiteVisibility();
+  updateDeliveryUI(true);
+}
+
+function attachCarriedBag(opts = {}) {
   if (!delivery.pickedBag) return;
   const bag = delivery.carriedGroups[delivery.pickedBag.number];
   if (!bag) return;
@@ -3848,18 +4172,29 @@ function attachCarriedBag() {
     const other = delivery.carriedGroups[n];
     if (other && other !== bag) other.visible = false;
   }
-  if (renderer.xr.isPresenting) {
-    const grip = vr.grips.find((g) => g.userData.handedness === 'right' && g.visible)
-      || vr.grips.find((g) => g.visible) || vr.grips[0];
-    if (grip) {
-      grip.add(bag);
-      bag.position.set(0, -0.13, -0.07);
-      bag.rotation.set(0.55, 0, 0);
-      bag.scale.setScalar(0.85);
-      bag.visible = true;
-      return;
-    }
+  if (bag.parent) bag.parent.remove(bag);
+  if (bag.userData?.sprite) bag.userData.sprite.visible = false;
+  if (bag.userData?.glow) {
+    bag.userData.glow.visible = false;
+    bag.userData.glowMat.opacity = 0;
   }
+  let grip = opts.grip || null;
+  if (!grip && renderer.xr.isPresenting) {
+    grip = vr.grips.find((g) => g.userData.handedness === 'right' && g.visible)
+      || vr.grips.find((g) => g.visible) || vr.grips[0];
+  }
+  if (grip) {
+    grip.add(bag);
+    delivery.grabGrip = grip;
+    delivery.grabHand = opts.hand || grip.userData.handedness || 'right';
+    bag.position.set(0, -0.46, -0.04);
+    bag.rotation.set(0.15, 0, 0.08);
+    bag.scale.setScalar(0.9);
+    bag.visible = true;
+    return;
+  }
+  delivery.grabGrip = null;
+  delivery.grabHand = null;
   camera.add(bag);
   bag.position.set(0.27, -0.32, -0.66);
   bag.rotation.set(-0.22, -0.4, 0.1);
@@ -3870,8 +4205,13 @@ function attachCarriedBag() {
 function hideCarriedBags() {
   for (let n = 1; n <= 3; n += 1) {
     const bag = delivery.carriedGroups[n];
-    if (bag) bag.visible = false;
+    if (bag) {
+      bag.visible = false;
+      if (bag.userData?.sprite) bag.userData.sprite.visible = false;
+    }
   }
+  delivery.grabGrip = null;
+  delivery.grabHand = null;
 }
 
 function recomputeRoute(force = false) {
@@ -3905,6 +4245,7 @@ function recomputeRoute(force = false) {
 function computeDeliveryPrompt() {
   if (!delivery.active || !delivery.sites || delivery.stage === 'done' || delivery.delivered) return null;
   const { kiosk, house } = delivery.sites;
+  const vr = renderer.xr.isPresenting;
   if (!delivery.onFoot) {
     const spd = Math.abs(car.speed);
     if (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup') {
@@ -3923,34 +4264,46 @@ function computeDeliveryPrompt() {
   const trunk = trunkPoint();
   const door = driverDoorPoint();
   if (delivery.pickedBag) {
-    if (!delivery.bagInTrunk && delivery.stage === 'load_trunk' && dist2D(w, trunk) < 2.5) {
-      return { label: `Load bag #${delivery.order.bag} into the trunk`, action: 'load_trunk', kind: 'good' };
+    if (!delivery.bagInTrunk && delivery.stage === 'load_trunk' && dist2D(w, trunk) < 2.8) {
+      return {
+        label: vr
+          ? `Release grip to load bag #${delivery.order.bag} into the trunk`
+          : `Load bag #${delivery.order.bag} into the trunk`,
+        action: 'load_trunk', kind: 'good',
+      };
     }
     if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 3.2) {
-      return { label: `Leave order #${delivery.order.number} at the door`, action: 'deliver', kind: 'good' };
+      return {
+        label: `Leave order #${delivery.order.number} at the door`,
+        action: 'deliver', kind: 'good',
+      };
     }
   }
-  if (delivery.bagInTrunk && delivery.stage === 'unload' && dist2D(w, trunk) < 2.5) {
+  if (delivery.bagInTrunk && delivery.stage === 'unload' && dist2D(w, trunk) < 2.8) {
     return { label: `Take bag #${delivery.order.bag} from the trunk`, action: 'take_bag' };
   }
-  if (!delivery.pickedBag && !delivery.bagInTrunk && !delivery.delivered) {
-    // Bags sit close together on the counter, so weight the choice toward
-    // whichever bag the player is standing near AND looking at.
-    let best = null; let bestScore = Infinity;
-    const wfx = -Math.sin(w.yaw); const wfz = -Math.cos(w.yaw);
+  if (!delivery.pickedBag) {
+    const candidates = [];
     for (const bag of delivery.bags) {
-      if (!bag.active) continue;
-      const dx = bag.world.x - w.x; const dz = bag.world.z - w.z;
+      if (bag.active) candidates.push({ bag, pos: bag.world });
+    }
+    if (delivery.dropped?.bag) {
+      candidates.push({ bag: delivery.dropped.bag, pos: delivery.dropped.bag.world });
+    }
+    const wfx = -Math.sin(w.yaw); const wfz = -Math.cos(w.yaw);
+    let best = null; let bestScore = Infinity;
+    for (const { bag, pos } of candidates) {
+      const dx = pos.x - w.x; const dz = pos.z - w.z;
       const d = Math.hypot(dx, dz);
-      if (d > 2.1) continue;
+      if (d > 2.4) continue;
       const dot = d > 0.05 ? (dx * wfx + dz * wfz) / d : 1;
-      const score = d + (1 - dot) * 1.4;
+      const score = d + (1 - dot) * 1.2;
       if (score < bestScore) { bestScore = score; best = bag; }
     }
     if (best) {
-      if (best.number === delivery.order.bag) {
+      if (orderMatchesBag(best)) {
         return {
-          label: `Pick up bag #${best.number} for order #${delivery.order.number}`,
+          label: `${vr ? 'Squeeze grip to grab' : 'Pick up'} bag #${best.number} for order #${delivery.order.number}`,
           action: `pickup_bag:${best.number}`, kind: 'good',
         };
       }
@@ -3960,7 +4313,7 @@ function computeDeliveryPrompt() {
       };
     }
   }
-  if (!delivery.pickedBag && dist2D(w, door) < 2.6) {
+  if (!delivery.pickedBag && !delivery.dropped && dist2D(w, door) < 2.6) {
     return { label: 'Get back in the car', action: 'enter_car' };
   }
   return null;
@@ -3983,6 +4336,8 @@ function exitCarForDelivery() {
   w.pitch = 0;
   speedVal.textContent = '0';
   gearVal.textContent = 'P';
+  delivery.previousSqueeze.left = false;
+  delivery.previousSqueeze.right = false;
   applyWalkingVisuals(true);
   keys.clear();
   if (delivery.stage === 'to_restaurant') delivery.stage = 'pickup';
@@ -3993,40 +4348,57 @@ function exitCarForDelivery() {
 }
 
 function enterCarForDelivery() {
-  if (delivery.pickedBag) return;
+  if (delivery.pickedBag || delivery.dropped) return;
   applyWalkingVisuals(false);
   keys.clear();
-  if (delivery.stage === 'unload') delivery.stage = 'to_customer';
-  if (delivery.stage === 'pickup') delivery.stage = 'to_restaurant';
+  if (delivery.bagInTrunk) delivery.stage = 'to_customer';
+  else if (delivery.stage === 'pickup') delivery.stage = 'to_restaurant';
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
 }
 
-function pickupDeliveryBag(bag) {
-  if (!bag) return;
-  bag.active = false;
-  bag.mesh.visible = false;
+function pickupDeliveryBag(bag, opts = {}) {
+  if (!bag) return false;
+  if (!orderMatchesBag(bag)) {
+    showToast(`Wrong bag — order #${delivery.order?.number ?? ''} needs bag #${delivery.order?.bag ?? ''}, not #${bag.number}`, 'bad');
+    return false;
+  }
+  if (bag.dropped) {
+    bag.dropped = false;
+    if (delivery.dropped?.bag === bag) delivery.dropped = null;
+  } else {
+    bag.active = false;
+    if (bag.mesh) bag.mesh.visible = false;
+    setBagGrabGlow(bag, false);
+  }
   delivery.pickedBag = bag;
-  delivery.stage = 'load_trunk';
-  attachCarriedBag();
-  showToast(`Bag #${bag.number} picked up — load it in the trunk`);
+  if (delivery.stage === 'pickup') delivery.stage = 'load_trunk';
+  attachCarriedBag(opts);
+  showToast(`Bag #${bag.number} verified — matches order #${delivery.order.number}. Load it in the trunk.`, 'good');
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
+  return true;
 }
 
 function loadDeliveryTrunk() {
-  if (!delivery.pickedBag) return;
+  if (!delivery.pickedBag) return false;
+  if (!orderMatchesBag(delivery.pickedBag)) {
+    showToast(`Wrong bag — order #${delivery.order.number} needs bag #${delivery.order.bag}`, 'bad');
+    return false;
+  }
   hideCarriedBags();
   delivery.pickedBag = null;
+  delivery.dropped = null;
   delivery.bagInTrunk = true;
   delivery.stage = 'to_customer';
   if (delivery.trunkBag) delivery.trunkBag.visible = true;
-  showToast(`Order loaded in the trunk — drive to ${delivery.sites.house.address}`);
+  showToast(`Order #${delivery.order.number} verified and loaded — drive to ${delivery.sites.house.address}`, 'good');
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
+  return true;
 }
 
 function takeDeliveryBagFromTrunk() {
@@ -4034,11 +4406,13 @@ function takeDeliveryBagFromTrunk() {
   delivery.bagInTrunk = false;
   if (delivery.trunkBag) delivery.trunkBag.visible = false;
   const number = delivery.order?.bag ?? 1;
-  const bag = delivery.bags.find((b) => b.number === number) || { number };
+  const bag = delivery.bags.find((b) => b.number === number) || { number, world: { x: 0, y: 0, z: 0 } };
+  bag.dropped = false;
   delivery.pickedBag = bag;
+  delivery.dropped = null;
   delivery.stage = 'to_porch';
   attachCarriedBag();
-  showToast('Order in hand — look for the highlighted house number');
+  showToast(`Bag #${number} taken — deliver to ${delivery.sites.house.address} (${delivery.sites.house.number})`);
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
@@ -4046,11 +4420,16 @@ function takeDeliveryBagFromTrunk() {
 
 function completeDelivery() {
   if (!delivery.order || !delivery.sites) return;
+  if (!delivery.pickedBag || !orderMatchesBag(delivery.pickedBag)) {
+    showToast(`Verify the order first — bag #${delivery.order.bag} must be in hand`, 'bad');
+    return;
+  }
   const { house } = delivery.sites;
   delivery.delivered = true;
   delivery.stage = 'done';
   delivery.pickedBag = null;
   delivery.bagInTrunk = false;
+  delivery.dropped = null;
   hideCarriedBags();
   if (delivery.trunkBag) delivery.trunkBag.visible = false;
   const delivered = delivery.deliveredBags?.[delivery.order.bag];
@@ -4080,7 +4459,9 @@ function deliveryInteract() {
   else if (action === 'deliver') completeDelivery();
   else if (action.startsWith('pickup_bag:')) {
     const n = Number(action.split(':')[1]);
-    pickupDeliveryBag(delivery.bags.find((b) => b.number === n && b.active));
+    let bag = delivery.bags.find((b) => b.number === n && b.active);
+    if (!bag && delivery.dropped?.bag?.number === n) bag = delivery.dropped.bag;
+    pickupDeliveryBag(bag);
   } else if (action.startsWith('wrong_bag:')) {
     showToast(`Wrong bag — order #${delivery.order.number} is in bag #${delivery.order.bag}`, 'bad');
   }
@@ -4089,6 +4470,21 @@ function deliveryInteract() {
 function updateDeliveryPanelVisibility() {
   if (deliveryPanel) deliveryPanel.hidden = !delivery.active;
   if (btnDelivery) btnDelivery.textContent = delivery.active ? 'End delivery' : 'Start delivery';
+}
+
+function resetCounterBags() {
+  delivery.dropped = null;
+  for (const bag of delivery.bags) {
+    bag.active = true;
+    bag.dropped = false;
+    bag.world = { ...bagCounterWorld(bag) };
+    if (bag.mesh) {
+      bag.mesh.visible = Boolean(delivery.active);
+      const u = bag.mesh.userData;
+      if (u?.glow) { u.glow.visible = false; u.glowMat.opacity = 0; }
+      if (u?.handleMat) u.handleMat.emissive.setHex(0x000000);
+    }
+  }
 }
 
 function startDelivery() {
@@ -4105,17 +4501,32 @@ function startDelivery() {
       if (mesh) mesh.visible = false;
     }
   }
-  for (const bag of delivery.bags) {
-    bag.active = true;
-    bag.mesh.visible = true;
-  }
+  delivery.dropped = null;
+  delivery.active = true;
+  resetCounterBags();
   if (delivery.trunkBag) delivery.trunkBag.visible = false;
   delivery.bagInTrunk = false;
   delivery.pickedBag = null;
   delivery.delivered = false;
+
+  // Pick a random real house candidate (avoid repeating the last one) and a
+  // random highlight accent shared by the app card and the house signage.
+  const candidates = delivery.houseCandidates.length
+    ? delivery.houseCandidates
+    : [delivery.sites.house];
+  let chosenHouse = candidates[0];
+  if (candidates.length > 1) {
+    let guard = 0;
+    do {
+      chosenHouse = candidates[Math.floor(Math.random() * candidates.length)];
+      guard += 1;
+    } while (chosenHouse === delivery.sites.house && guard < 20);
+  }
+  const accent = DELIVERY_ACCENTS[Math.floor(Math.random() * DELIVERY_ACCENTS.length)];
+  selectDeliveryHouse(chosenHouse, accent);
+
   const orderNo = delivery.orderSeq;
-  const bagsCycle = [2, 1, 3];
-  const bagNo = bagsCycle[(orderNo - 2047) % bagsCycle.length];
+  const bagNo = 1 + Math.floor(Math.random() * 3);
   delivery.orderSeq += 1;
   const { kiosk, house } = delivery.sites;
   delivery.order = {
@@ -4126,7 +4537,6 @@ function startDelivery() {
     address: house.address,
   };
   delivery.stage = 'to_restaurant';
-  delivery.active = true;
   delivery.route = [];
   delivery.routeTargetKey = '';
   delivery.routeTime = 0;
@@ -4140,7 +4550,7 @@ function startDelivery() {
   if (dlvAgain) dlvAgain.hidden = true;
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
-  showToast(`Order #${orderNo} — pick up bag #${bagNo} at ${kiosk.name}`);
+  showToast(`Order #${orderNo} — pick up bag #${bagNo} at ${kiosk.name} for ${house.address}`);
 }
 
 function endDelivery() {
@@ -4150,10 +4560,16 @@ function endDelivery() {
   delivery.delivered = false;
   delivery.bagInTrunk = false;
   delivery.pickedBag = null;
+  delivery.dropped = null;
   hideCarriedBags();
   if (delivery.onFoot) applyWalkingVisuals(false);
   if (delivery.trunkBag) delivery.trunkBag.visible = false;
-  for (const bag of delivery.bags) { bag.active = true; bag.mesh.visible = true; }
+  for (const bag of delivery.bags) {
+    bag.active = true;
+    bag.dropped = false;
+    bag.world = { ...bagCounterWorld(bag) };
+    if (bag.mesh) bag.mesh.visible = true;
+  }
   delivery.route = [];
   if (delivery.ribbon) delivery.ribbon.visible = false;
   setDeliverySiteVisibility();
@@ -4161,7 +4577,7 @@ function endDelivery() {
   if (delivery.houseGroup) delivery.houseGroup.visible = false;
   if (delivery.porchGroup) delivery.porchGroup.visible = false;
   if (dlvAgain) dlvAgain.hidden = true;
-  delivery.vrHud.visible = false;
+  if (delivery.vrHud) delivery.vrHud.visible = false;
   updateDeliveryPanelVisibility();
   showToast('Delivery shift ended');
 }
@@ -4177,15 +4593,30 @@ const DELIVERY_STAGE_LABELS = {
 };
 
 function deliveryGuidance(order, stage) {
+  const vrFoot = renderer.xr.isPresenting;
   switch (stage) {
-    case 'to_restaurant': return 'Drive to Tuma Street Kitchen — follow the cyan route.';
-    case 'pickup': return `Walk to the pickup counter and grab bag #${order.bag}. Check the bag numbers carefully.`;
-    case 'load_trunk': return `Carry bag #${order.bag} to the back of your car and load the trunk.`;
-    case 'to_customer': return `Drive to ${order.address} — follow the cyan route.`;
-    case 'unload': return `Park, get out, and take bag #${order.bag} from the trunk.`;
-    case 'to_porch': return `Walk to the glowing porch at ${order.address} and leave the order.`;
-    case 'done': return 'Delivered! Press New order for another run.';
-    default: return '';
+    case 'to_restaurant':
+      return 'Drive to Tuma Street Kitchen — follow the glowing cyan road ribbon.';
+    case 'pickup':
+      return vrFoot
+        ? `Walk to the counter, aim at the handle and squeeze the grip to grab bag #${order.bag}.`
+        : `Walk to the pickup counter and press E at bag #${order.bag}. Check the bag numbers carefully.`;
+    case 'load_trunk':
+      return vrFoot
+        ? `Carry bag #${order.bag} to the trunk and squeeze/release the grip to load it.`
+        : `Carry bag #${order.bag} to the back of your car and load the trunk.`;
+    case 'to_customer':
+      return `Drive to ${order.address} — follow the glowing cyan road ribbon.`;
+    case 'unload':
+      return vrFoot
+        ? `Park, get out, and press A at the trunk to take bag #${order.bag}.`
+        : `Park, get out, and take bag #${order.bag} from the trunk.`;
+    case 'to_porch':
+      return `Walk to the glowing porch at ${order.address} and leave the order.`;
+    case 'done':
+      return 'Delivered! Press New order for another run.';
+    default:
+      return '';
   }
 }
 
@@ -4219,9 +4650,15 @@ function updateDeliveryUI(force = false) {
   const order = delivery.order;
   const prompt = computeDeliveryPrompt();
   delivery.prompt = prompt;
+  const vrFoot = renderer.xr.isPresenting && delivery.onFoot;
+  const gripPrompt = prompt && (
+    prompt.action.startsWith('pickup_bag')
+    || prompt.action.startsWith('wrong_bag')
+    || prompt.action === 'load_trunk'
+  );
   const keyLabel = renderer.xr.isPresenting ? 'A' : 'E';
   const promptText = prompt
-    ? `${keyLabel}: ${prompt.label}`
+    ? (vrFoot && gripPrompt ? prompt.label : `${keyLabel}: ${prompt.label}`)
     : deliveryGuidance(order, delivery.stage);
   const promptKind = prompt ? (prompt.kind || 'action') : 'idle';
   const target = currentTargetInfo();
@@ -4237,7 +4674,7 @@ function updateDeliveryUI(force = false) {
   ];
   const signature = [
     order.number, order.bag, delivery.stage, promptText, promptKind,
-    stepIdx, Math.round(distance), renderer.xr.isPresenting ? 1 : 0,
+    stepIdx, Math.round(distance), renderer.xr.isPresenting ? 1 : 0, delivery.accent,
   ].join('|');
   if (!force && signature === delivery.uiSignature) return;
   delivery.uiSignature = signature;
@@ -4247,6 +4684,8 @@ function updateDeliveryUI(force = false) {
   dlvTitle.textContent = `Order #${order.number}`;
   dlvBag.textContent = `Bag #${order.bag} of 3`;
   dlvAddress.textContent = `${order.restaurant} → ${order.address}`;
+  dlvTitle.style.color = delivery.accent;
+  if (deliveryPanel) deliveryPanel.style.borderColor = delivery.accent;
   dlvSteps.innerHTML = steps.map((text, index) => {
     const cls = index < stepIdx ? 'done' : (index === stepIdx && delivery.stage !== 'done' ? 'active' : '');
     return `<li class="${cls}">${text}</li>`;
@@ -4256,106 +4695,10 @@ function updateDeliveryUI(force = false) {
     + (promptKind === 'idle' ? ' idle' : '')
     + (promptKind === 'warn' ? ' warn' : '')
     + (promptKind === 'good' || (prompt && prompt.kind === 'good') ? ' good' : '');
-  dlvDist.textContent = target ? `${Math.round(distance)} m to ${target.label}` : (delivery.delivered ? 'Delivered ✓' : '—');
+  dlvDist.textContent = target
+    ? `${Math.round(distance)} m to ${target.label}`
+    : (delivery.delivered ? 'Delivered ✓' : '—');
   if (delivery.vrHud) drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target);
-}
-
-function drawDeliveryMap() {
-  if (!delivery.active || !delivery.order || !delivery.mapRoads || !dlvMap) return;
-  const g = dlvMap.getContext('2d');
-  const W = dlvMap.width; const H = dlvMap.height;
-  g.clearRect(0, 0, W, H);
-  g.fillStyle = '#0a121c';
-  g.fillRect(0, 0, W, H);
-  const player = delivery.onFoot ? delivery.walker : car;
-  const cx = W / 2; const cy = H / 2;
-  const scale = 1.12;
-  const mx = (x) => cx + (x - player.x) * scale;
-  const mz = (z) => cy + (z - player.z) * scale;
-
-  g.lineCap = 'round'; g.lineJoin = 'round';
-  for (const road of delivery.mapRoads) {
-    const pts = road.pts;
-    if (!pts || pts.length < 2) continue;
-    let visible = false;
-    for (const p of pts) {
-      if (Math.abs(p[0] - player.x) * scale < W && Math.abs(p[1] - player.z) * scale < H) { visible = true; break; }
-    }
-    if (!visible) continue;
-    g.beginPath();
-    g.moveTo(mx(pts[0][0]), mz(pts[0][1]));
-    for (let i = 1; i < pts.length; i += 1) g.lineTo(mx(pts[i][0]), mz(pts[i][1]));
-    g.strokeStyle = road.cls === 'service' ? '#23303c' : '#3b4a5b';
-    g.lineWidth = road.cls === 'service' ? 1.5 : Math.max(2.2, Math.min(6, (road.width || 8) * scale * 0.4));
-    g.stroke();
-  }
-
-  if (delivery.route && delivery.route.length >= 2) {
-    g.beginPath();
-    g.moveTo(mx(delivery.route[0].x), mz(delivery.route[0].z));
-    for (let i = 1; i < delivery.route.length; i += 1) {
-      g.lineTo(mx(delivery.route[i].x), mz(delivery.route[i].z));
-    }
-    g.strokeStyle = '#35d6ff';
-    g.lineWidth = 4.5;
-    g.stroke();
-  }
-
-  const target = currentTargetInfo();
-  if (target) {
-    let tx = mx(target.x); let tz = mz(target.z);
-    const margin = 18;
-    const off = tx < margin || tx > W - margin || tz < margin || tz > H - margin;
-    tx = THREE.MathUtils.clamp(tx, margin, W - margin);
-    tz = THREE.MathUtils.clamp(tz, margin, H - margin);
-    const fill = target.kind === 'house' ? '#ffd54a'
-      : (target.kind === 'trunk' ? '#ffb347' : '#ff9a3c');
-    g.beginPath(); g.arc(tx, tz, 12, 0, Math.PI * 2);
-    g.fillStyle = fill; g.fill();
-    g.lineWidth = 3; g.strokeStyle = '#08111a'; g.stroke();
-    g.fillStyle = '#08111a';
-    g.font = '800 15px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(target.kind === 'house' ? 'H' : (target.kind === 'trunk' ? 'T' : 'R'), tx, tz + 1);
-    if (off) {
-      g.fillStyle = '#dce8f5';
-      g.font = '700 15px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-      g.textAlign = tx > W - 90 ? 'right' : 'left';
-      g.fillText(target.kind === 'house' ? delivery.sites.house.address : 'PICKUP', tx + (tx > W - 90 ? -16 : 16), tz);
-    }
-  }
-
-  if (delivery.onFoot) {
-    const carX = mx(car.x); const carZ = mz(car.z);
-    g.save();
-    g.translate(carX, carZ);
-    g.rotate(Math.atan2(-Math.cos(car.yaw), -Math.sin(car.yaw)) + Math.PI / 2);
-    g.fillStyle = '#c7d6e6';
-    g.fillRect(-5, -9, 10, 18);
-    g.restore();
-  }
-
-  const yaw = delivery.onFoot ? delivery.walker.yaw : car.yaw;
-  const fx = -Math.sin(yaw); const fz = -Math.cos(yaw);
-  const angle = Math.atan2(fz, fx);
-  g.save();
-  g.translate(cx, cy);
-  g.rotate(angle);
-  g.beginPath();
-  g.moveTo(14, 0); g.lineTo(-8, -8); g.lineTo(-4, 0); g.lineTo(-8, 8);
-  g.closePath();
-  g.fillStyle = delivery.onFoot ? '#7fe7ff' : '#ffffff';
-  g.fill();
-  g.lineWidth = 2.5; g.strokeStyle = '#08111a'; g.stroke();
-  g.restore();
-
-  g.fillStyle = '#9fb0c3';
-  g.font = '700 18px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.textAlign = 'right'; g.textBaseline = 'top';
-  g.fillText('N', W - 16, 12);
-  g.beginPath();
-  g.moveTo(W - 22, 10); g.lineTo(W - 30, 26); g.lineTo(W - 14, 26);
-  g.closePath(); g.fillStyle = '#9fb0c3'; g.fill();
 }
 
 function drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target) {
@@ -4365,7 +4708,8 @@ function drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target)
   const g = canvas.getContext('2d');
   const W = canvas.width; const H = canvas.height;
   const done = delivery.stage === 'done';
-  const accent = done ? '#4ade80' : (promptKind === 'warn' ? '#ffb347' : '#35d6ff');
+  const accent = done ? '#4ade80'
+    : (promptKind === 'warn' ? '#ffb347' : (delivery.accent || '#35d6ff'));
   g.clearRect(0, 0, W, H);
   g.fillStyle = 'rgba(7,14,22,0.9)';
   g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 26); g.fill();
@@ -4397,6 +4741,11 @@ function updateDelivery(dt) {
   }
   const now = performance.now();
   const target = currentTargetInfo();
+  if (delivery.ribbonTex) {
+    // Chevrons flow toward the destination.
+    const next = delivery.ribbonTex.offset.y - dt * 0.55;
+    delivery.ribbonTex.offset.y = ((next % 1) + 1) % 1;
+  }
   if (delivery.beacon) {
     if (target) {
       delivery.beacon.visible = true;
@@ -4425,17 +4774,18 @@ function updateDelivery(dt) {
         const ps = 1 + 0.1 * Math.sin(now * 0.005);
         house.porchRing.scale.setScalar(ps);
       }
+      if (house.plaque) {
+        const ps = 1 + 0.035 * Math.sin(now * 0.0035);
+        house.plaque.scale.set(4.4 * ps, 2.2 * ps, 1);
+      }
     }
   }
   if (delivery.vrHud) delivery.vrHud.visible = renderer.xr.isPresenting;
-  if (!delivery.onFoot && (delivery.stage === 'to_restaurant' || delivery.stage === 'to_customer')) {
-    recomputeRoute(false);
-  }
+  if (target) recomputeRoute(false);
   delivery.uiTimer += dt;
   if (delivery.uiTimer >= 0.1) {
     delivery.uiTimer = 0;
     updateDeliveryUI(false);
-    drawDeliveryMap();
   }
 }
 
@@ -4797,6 +5147,8 @@ window.__familiar = {
   car, input, state, vr, steeringWheel, world, wheelIn, toggleWheelInput, cockpit, tick, renderer,
   carVisual, proceduralCar, scene, camera, controls, delivery,
   startDelivery, endDelivery, deliveryInteract, computeDeliveryPrompt, recomputeRoute, updateDeliveryUI,
+  pickupDeliveryBag, loadDeliveryTrunk, takeDeliveryBagFromTrunk, releaseVrBag, selectDeliveryHouse,
+  orderMatchesBag,
   get deliveryPrompt() { return delivery.prompt; },
   get wheelPivots() { return wheelPivots; },
   get wheelSpins() { return wheelSpins; },
