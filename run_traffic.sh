@@ -14,6 +14,7 @@ echo "Quest link (first time only; the page remembers it):"
 echo "  https://evannelson64-cell.github.io/familiar-vr-road-immersion/?bridge=wss://$HOST&token=$TOKEN"
 echo
 cd /Volumes/Untitled/sumo_work/net
+export PYTHONPATH=/Volumes/Untitled/sumo_work/src/sumo-1.29.0/tools
 # G29 steering wheel (PS3 mode): reads it and feeds the viewer. Retries until the bridge is up / wheel is plugged in.
 "$ROOT/.venv-traffic/bin/python" -u "$ROOT/traffic/wheel_client.py" --token "$TOKEN" &
 "$ROOT/.venv-traffic/bin/python" -u "$ROOT/traffic/sumo_bridge.py" --token "$TOKEN" --warmup 120

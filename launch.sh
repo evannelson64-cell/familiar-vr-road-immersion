@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# One-click startup for the Yorkville simulator on this Mac:
+#   1. local viewer server      http://localhost:8000
+#   2. SUMO traffic bridge      ws://127.0.0.1:8765 (+ Tailscale Funnel for Quest)
+#   3. Logitech G29 reader      feeds the bridge whenever the wheel is plugged in
+#   4. opens Chrome straight into drive mode at localhost
+#
+# Safe to run repeatedly: already-running services are reused. Set
+# YORKVILLE_NO_BROWSER=1 to skip opening Chrome.
+set -u
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE="$ROOT/.run"
+LOG="$STATE/launch.log"
+SUMO_DIR="/Volumes/Untitled/sumo_work"
+SUMO_BIN="$SUMO_DIR/deps/sumo/bin/sumo"
+SUMO_TOOLS="$SUMO_DIR/src/sumo-1.29.0/tools"
+VENV="$ROOT/.venv-traffic/bin/python"
+TOKEN_FILE="$ROOT/.traffic_token"
+SITE="https://evannelson64-cell.github.io/familiar-vr-road-immersion/"
+
+mkdir -p "$STATE"
+
+# Serialize launches (double-click / repeated runs) so two bridges never race.
+LOCK="$STATE/launch.lock"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  for _ in $(seq 1 60); do
+    [ -d "$LOCK" ] || exit 0
+    sleep 0.25
+  done
+  # A crashed run may have left the lock behind; ignore it only once it is old.
+  if [ -d "$LOCK" ] && [ -z "$(find "$LOCK" -mmin -1 2>/dev/null)" ]; then
+    rmdir "$LOCK" 2>/dev/null || true
+  fi
+  if ! mkdir "$LOCK" 2>/dev/null; then exit 0; fi
+fi
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+
+log_line() {
+  printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >>"$LOG"
+}
+
+notify() {
+  osascript -e "display notification \"$2\" with title \"$1\"" >/dev/null 2>&1 || true
+}
+
+fail() {
+  log_line "ERROR: $1"
+  if [ -t 2 ]; then printf 'Yorkville Drive: %s\n' "$1" >&2; fi
+  osascript -e "display dialog \"$1\" buttons {\"OK\"} default button 1 with title \"Yorkville Drive\" with icon caution" >/dev/null 2>&1 || true
+  exit 1
+}
+
+port_listening() {
+  lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+http_ready() {
+  curl -fsS --max-time 1 http://127.0.0.1:8000/index.html >/dev/null 2>&1
+}
+
+# --- stable bridge token (kept in .traffic_token, gitignored) ----------------
+if [ ! -s "$TOKEN_FILE" ]; then
+  python3 -c 'import secrets; print(secrets.token_urlsafe(12))' >"$TOKEN_FILE"
+  chmod 600 "$TOKEN_FILE"
+  log_line "created $TOKEN_FILE"
+fi
+TOKEN="$(cat "$TOKEN_FILE")"
+
+# --- local viewer server -----------------------------------------------------
+if ! http_ready; then
+  if port_listening 8000; then
+    fail "Port 8000 is already in use by another app. Quit it and try again."
+  fi
+  log_line "starting viewer server on http://localhost:8000"
+  nohup python3 -m http.server 8000 --bind 127.0.0.1 --directory "$ROOT" \
+    >>"$STATE/http.log" 2>&1 </dev/null &
+  echo $! >"$STATE/http.pid"
+  for _ in $(seq 1 30); do
+    http_ready && break
+    sleep 0.15
+  done
+  if ! http_ready; then
+    fail "Local viewer server did not start. See $STATE/http.log"
+  fi
+fi
+
+# --- SUMO traffic bridge -----------------------------------------------------
+if ! port_listening 8765; then
+  [ -x "$VENV" ] || fail "Python environment .venv-traffic is missing."
+  [ -x "$SUMO_BIN" ] || fail "SUMO not found at $SUMO_BIN. Plug in the external drive and try again."
+  log_line "starting SUMO bridge on ws://127.0.0.1:8765"
+  (
+    cd "$SUMO_DIR/net" || exit 1
+    PYTHONPATH="$SUMO_TOOLS" nohup "$VENV" -u "$ROOT/traffic/sumo_bridge.py" \
+      --token "$TOKEN" --warmup 120 >>"$STATE/bridge.log" 2>&1 </dev/null &
+    echo $! >"$STATE/bridge.pid"
+  )
+  for _ in $(seq 1 100); do
+    port_listening 8765 && break
+    sleep 0.2
+  done
+  if ! port_listening 8765; then
+    fail "SUMO bridge did not start. See $STATE/bridge.log"
+  fi
+  # The bridge finishes its warm-up before it answers the first state message.
+  for _ in $(seq 1 150); do
+    grep -q "warm-up done" "$STATE/bridge.log" 2>/dev/null && break
+    sleep 0.2
+  done
+fi
+
+# --- Logitech G29 reader ------------------------------------------------------
+wheel_running() {
+  [ -f "$STATE/wheel.pid" ] || return 1
+  local pid
+  pid="$(cat "$STATE/wheel.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+if ! wheel_running; then
+  existing="$(pgrep -f "$ROOT/traffic/wheel_client.py" 2>/dev/null | head -1 || true)"
+  if [ -n "$existing" ]; then
+    printf '%s\n' "$existing" >"$STATE/wheel.pid"
+  elif [ -x "$VENV" ]; then
+    log_line "starting Logitech G29 reader"
+    nohup "$VENV" -u "$ROOT/traffic/wheel_client.py" --token "$TOKEN" \
+      >>"$STATE/wheel.log" 2>&1 </dev/null &
+    echo $! >"$STATE/wheel.pid"
+  fi
+fi
+
+# --- public tunnel for the Quest (stable Tailscale Funnel on :8765) ---------
+TAILSCALE=""
+if [ -x /usr/local/bin/tailscale ]; then
+  TAILSCALE=/usr/local/bin/tailscale
+elif [ -x /Applications/Tailscale.app/Contents/MacOS/tailscale ]; then
+  TAILSCALE=/Applications/Tailscale.app/Contents/MacOS/tailscale
+fi
+TUNNEL_HOST=""
+if [ -n "$TAILSCALE" ]; then
+  "$TAILSCALE" funnel --bg 8765 >/dev/null 2>&1 || log_line "tailscale funnel enable failed"
+  TUNNEL_HOST="$("$TAILSCALE" status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))
+except Exception:
+    pass
+' 2>/dev/null || true)"
+fi
+if [ -n "$TUNNEL_HOST" ]; then
+  QUEST_URL="${SITE}?bridge=wss://${TUNNEL_HOST}&token=${TOKEN}"
+  printf '%s\n' "$QUEST_URL" >"$STATE/quest-link.txt"
+else
+  QUEST_URL=""
+  log_line "Tailscale Funnel unavailable; Quest traffic will be offline"
+fi
+
+# --- open the simulator in a dedicated Chrome window ------------------------
+LOCAL_URL="http://localhost:8000/index.html?mode=drive&token=${TOKEN}"
+if [ "${YORKVILLE_NO_BROWSER:-0}" != "1" ]; then
+  CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  if [ -x "$CHROME" ]; then
+    nohup "$CHROME" --app="$LOCAL_URL" >>"$STATE/chrome.log" 2>&1 </dev/null &
+    disown 2>/dev/null || true
+  else
+    open "$LOCAL_URL" >/dev/null 2>&1 || true
+  fi
+fi
+
+log_line "ready (desktop: $LOCAL_URL | quest: ${QUEST_URL:-unavailable})"
+if [ -t 1 ]; then
+  echo "Yorkville simulator ready"
+  echo "  Desktop: http://localhost:8000/index.html?mode=drive"
+  [ -n "$QUEST_URL" ] && echo "  Quest:   $QUEST_URL"
+fi
+if [ "${YORKVILLE_NO_BROWSER:-0}" != "1" ]; then
+  notify "Yorkville Drive" "SUMO traffic and G29 wheel are running."
+fi
+exit 0

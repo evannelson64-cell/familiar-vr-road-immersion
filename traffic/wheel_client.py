@@ -10,7 +10,7 @@ Pedals rest at +1.0 and go toward -1.0 when pressed.
 
   traffic/wheel_client.py [--url ws://127.0.0.1:8765] [--debug]
 """
-import argparse, asyncio, json, os, sys, time
+import argparse, asyncio, json, os, signal, sys, time
 from pathlib import Path
 
 os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")   # no window, still get input
@@ -48,6 +48,8 @@ async def main():
     # mixer, which can SIGABRT in a detached/background session on macOS.
     pygame.display.init()
     pygame.joystick.init()
+    # SDL installs signal handlers that can swallow SIGTERM; make stop scripts work.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     wheel = None
     while True:
         try:
