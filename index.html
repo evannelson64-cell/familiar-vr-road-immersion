@@ -4548,6 +4548,9 @@ function startDelivery() {
   recomputeRoute(true);
   updateDeliveryPanelVisibility();
   if (dlvAgain) dlvAgain.hidden = true;
+  // Show/hide exit car button based on proximity to kiosk parking
+  const nearK = dist2D(car, kiosk.parking) < 8;
+  if (dlvExitBtn) dlvExitBtn.style.display = nearK ? 'block' : 'none';
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
   showToast(`Order #${orderNo} — pick up bag #${bagNo} at ${kiosk.name} for ${house.address}`);
@@ -4581,6 +4584,9 @@ function endDelivery() {
   updateDeliveryPanelVisibility();
   showToast('Delivery shift ended');
 }
+
+// Keep track of whether we are near the kiosk parking area for the get-out button
+delivery.nearKioskParking = false;
 
 const DELIVERY_STAGE_LABELS = {
   to_restaurant: 'To restaurant',
@@ -4732,6 +4738,15 @@ function drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target)
   const lines = wrapCanvasText(g, promptText, W - 56).slice(0, 3);
   lines.forEach((text, i) => g.fillText(text, 28, 162 + i * 34));
   tex.needsUpdate = true;
+}
+
+// Exit car button handler — works when the button is visible (near kiosk parking)
+if (dlvExitBtn) {
+  dlvExitBtn.onclick = () => {
+    if (delivery.stage === 'to_restaurant' || delivery.stage === 'pickup') {
+      exitCarForDelivery();
+    }
+  };
 }
 
 function updateDelivery(dt) {
