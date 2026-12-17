@@ -496,7 +496,6 @@ function optimiseTrafficTemplate(original, specIndex) {
   original.updateMatrixWorld(true);
   const finalBox = new THREE.Box3().setFromObject(original);
   const size = finalBox.getSize(new THREE.Vector3());
-  const invRoot = new THREE.Matrix4().copy(original.matrixWorld).invert();
 
   const materialCache = new Map();
   const materialFor = (src) => {
@@ -524,10 +523,13 @@ function optimiseTrafficTemplate(original, specIndex) {
 
   const root = new THREE.Group();
   root.name = `traffic-${specIndex}`;
+  // `original` already carries the PI yaw and centring offsets above, so bake
+  // each mesh/wheel by its world matrix into the identity root. (Using the
+  // inverse root here would cancel the PI rotation and leave the template
+  // facing +Z, making every car drive tail-first.)
   for (const wheelNode of wheelNodes) {
     const wheel = wheelNode.clone(true);
-    const rel = new THREE.Matrix4().multiplyMatrices(invRoot, wheelNode.matrixWorld);
-    rel.decompose(wheel.position, wheel.quaternion, wheel.scale);
+    wheelNode.matrixWorld.decompose(wheel.position, wheel.quaternion, wheel.scale);
     wheel.traverse((node) => { if (node.isMesh) node.material = materialFor(node.material); });
     root.add(wheel);
   }
@@ -537,7 +539,7 @@ function optimiseTrafficTemplate(original, specIndex) {
     if (!mesh.isMesh || wheelMeshes.has(mesh)) return;
     const mat = materialFor(mesh.material);
     const geom = floatTrafficGeometry(mesh);
-    geom.applyMatrix4(new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld));
+    geom.applyMatrix4(mesh.matrixWorld);
     geom.morphAttributes = {};
     geom.clearGroups();
     if (!buckets.has(mat)) buckets.set(mat, []);
