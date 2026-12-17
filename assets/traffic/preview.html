@@ -118,7 +118,7 @@ const SPECS = [
 ];
 const SPACING = 3.15;
 const loader = new GLTFLoader();
-window.__preview = { loaded: 0, total: SPECS.length, reports: {}, ready: false };
+window.__preview = { loaded: 0, total: SPECS.length, reports: {}, ready: false, camera, controls, scene, THREE };
 
 Promise.all(SPECS.map((spec, i) => new Promise((resolve) => {
   loader.load(spec.file, (gltf) => {

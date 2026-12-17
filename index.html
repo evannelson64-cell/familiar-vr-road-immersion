@@ -450,6 +450,37 @@ function makeAiCarMesh(v) {
   return g;
 }
 
+// These source GLBs use KHR_mesh_quantization: positions are normalized Int16
+// values that the GPU decodes on the fly. BufferGeometry.applyMatrix4 writes
+// raw array values, which would bake the transform into the quantized range and
+// collapse every body panel toward the origin once the shader divides by 32767
+// again. Decode positions/normals to float first, then merge.
+function floatTrafficGeometry(mesh) {
+  const source = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+  const pos = source.attributes.position;
+  const nor = source.attributes.normal;
+  const positions = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 1) {
+    positions[i * 3] = pos.getX(i);
+    positions[i * 3 + 1] = pos.getY(i);
+    positions[i * 3 + 2] = pos.getZ(i);
+  }
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  if (nor) {
+    const normals = new Float32Array(nor.count * 3);
+    for (let i = 0; i < nor.count; i += 1) {
+      normals[i * 3] = nor.getX(i);
+      normals[i * 3 + 1] = nor.getY(i);
+      normals[i * 3 + 2] = nor.getZ(i);
+    }
+    geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  } else {
+    geom.computeVertexNormals();
+  }
+  return geom;
+}
+
 // Normalise a loaded car to ground-centred metres facing -Z, then merge its
 // non-wheel primitives by material. Each car drops from ~24 draw calls (many
 // tiny door/bonnet/lamp meshes) to ~15, while the four named wheel pivots stay
@@ -505,11 +536,8 @@ function optimiseTrafficTemplate(original, specIndex) {
   original.traverse((mesh) => {
     if (!mesh.isMesh || wheelMeshes.has(mesh)) return;
     const mat = materialFor(mesh.material);
-    const geom = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    const geom = floatTrafficGeometry(mesh);
     geom.applyMatrix4(new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld));
-    for (const name of Object.keys(geom.attributes)) {
-      if (name !== 'position' && name !== 'normal') geom.deleteAttribute(name);
-    }
     geom.morphAttributes = {};
     geom.clearGroups();
     if (!buckets.has(mat)) buckets.set(mat, []);
