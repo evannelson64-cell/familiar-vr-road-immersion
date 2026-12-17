@@ -115,11 +115,12 @@ objective, the distance to it, and a
 north-up minimap; a cyan ribbon on the road marks the route and a beacon marks
 the current target.
 
-1. A pretend phone mounted in the middle of the car shows a DoorDash-style
-   **offer**: payout, pickup, drop-off address, distance, and a 60-second
-   countdown. **Accept** (`A` in VR, `E`/button on desktop) to take it, or
-   **Decline** (`B` in VR, `X`/button) and a different house and payout come
-   in. Nothing routes until you accept.
+1. A fake iPad mounted in the middle of the dash shows a DoorDash-style
+   **incoming order**: payout, pickup, drop-off address, distance, region,
+   and a 60-second countdown. Tap the pop-out **ACCEPT** / **DECLINE**
+   buttons under the screen with a controller ray + trigger (`A`/`B` in VR,
+   `E`/`X`/panel buttons on desktop); declining brings a different house
+   and payout. Nothing routes until you accept.
 2. Drive slowly into the orange **PARK HERE** ring at **Tuma Street Kitchen** —
    you step out automatically, facing the counter.
 3. Walk to the pickup counter (left stick in VR, `WASD` on desktop). All three
@@ -128,8 +129,9 @@ the current target.
    (desktop: `E`). Bags can be grabbed in any order.
 4. Carry each bag to the car and release the grip near the three white
    back-seat rectangles — it snaps into the nearest free slot, any bag in any
-   slot, and loaded bags stay visible in the back seat (including behind
-   you in VR). The panel counts `1/3`, `2/3`, `3/3` loaded. When the back seat is
+   slot — the bag's bottom rectangle sits exactly on the car's rectangle
+   and settles onto it, and loaded bags stay visible in the back seat
+   (including behind you in VR). The panel counts `1/3`, `2/3`, `3/3` loaded. When the back seat is
    full, a one-second "Thank you — pickup complete" message shows and you are
    automatically put back in the driver's seat for driving mode. **Get in
    car** (panel button, `B` in VR, `F` on desktop) also always works manually,
@@ -143,7 +145,8 @@ the current target.
    footprint geometry. On arrival the phone runs a fake security check:
    choose the number you actually see on the plaque (stick / `←` `→`, then
    `A` / `E`, or tap it in the panel). The bags stay locked until it
-   matches; then you step out automatically near the house.
+   matches (the number buttons pop out under the tablet screen too); then
+   you step out automatically near the house.
 6. Grab the bags from the back seat one at a time, in any order, and leave
    each one in the glowing ring by the front door / porch (release the grip,
    or press `E`). The panel counts `1/3`, `2/3`, `3/3` at the door; when all
@@ -155,7 +158,14 @@ On foot on desktop, `W`/`S` (or `↑`/`↓`) walk, `A`/`D` strafe, `←`/`→` t
 and dragging the pointer looks around. In VR while on foot, the left stick
 walks/strafes, the right stick turns, either grip squeezes to grab/release a
 bag handle, `A` interacts with the delivery prompt, and `B` gets back in the
-car. A small delivery HUD is attached to the headset rig in VR.
+car. Hold `X` / `Y` on foot to raise/lower your head height slowly like an
+adjustable chair (saved between sessions; in the car they keep their driving
+functions). Click either thumbstick in VR to pop up a menu mirroring every
+web button — Drive, Start/End delivery, Overview, Top-down, Street level,
+Reset car, pin toggle, Exit drive, Exit/Get in car, Accept/Decline, New
+order — point a controller ray at a button and pull the trigger to tap it;
+stick-click again (or Close) clears it away. A small delivery HUD is
+attached to the headset rig in VR.
 
 ### Meta Quest / WebXR
 

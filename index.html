@@ -144,7 +144,7 @@
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
     <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>E</b> interact · <b>F</b> get in car (on foot) · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard</div>
-    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers · on foot: <b>left stick</b> walk · <b>right stick</b> turn · <b>squeeze grip</b> grab/release bag · <b>A</b> interact · <b>B</b> get in car (on foot) · <b>hold X + stick</b> align seat · <b>Y</b> reseat</div>
+    <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers · on foot: <b>left stick</b> walk · <b>right stick</b> turn · <b>squeeze grip</b> grab/release bag · <b>A</b> interact · <b>B</b> get in car (on foot) · <b>hold X + stick</b> align seat · <b>Y</b> reseat · on foot <b>X/Y</b> head height · <b>stick-click</b> menu</div>
   </div>
   <div id="buttons" class="panel">
     <button id="btnDrive" class="primary">Drive</button>
@@ -1117,6 +1117,11 @@ function saveSeatOffset() {
 
 const vr = {
   grips: [],
+  rays: [],
+  menuOpen: false,
+  menuHover: null,
+  prevStickClick: false,
+  prevTrigger: { left: false, right: false },
   ghosts: { left: null, right: null },
   frame: null,
   // Fine seat alignment so the virtual wheel can be lined up with a real G29.
@@ -1144,6 +1149,12 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyE' && state.mode === 'drive' && !event.repeat) deliveryInteract();
   if (event.code === 'KeyF' && delivery.onFoot && !event.repeat) enterCarForDelivery();
   if (event.code === 'KeyX' && delivery.stage === 'offer' && !event.repeat) declineOffer();
+  if (delivery.onFoot && (event.code === 'PageUp' || event.code === 'PageDown')) {
+    delivery.walkEyeOffset = Math.max(-0.45, Math.min(0.55,
+      delivery.walkEyeOffset + (event.code === 'PageUp' ? 0.03 : -0.03)));
+    try { localStorage.setItem('familiarWalkEyeOffset', String(delivery.walkEyeOffset)); } catch { /* ignore */ }
+    showToast(`Head height ${walkEyeHeight().toFixed(2)} m`);
+  }
   if (delivery.stage === 'verify' && !event.repeat
     && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) {
     cycleVerify(event.code === 'ArrowRight' ? 1 : -1);
@@ -2230,6 +2241,7 @@ const EMPTY_CONTROLLER = {
   trigger: 0,
   primary: false,
   secondary: false,
+  stickClick: false,
   stickX: 0,
   stickY: 0,
 };
@@ -2250,6 +2262,7 @@ function readControllers(inputSources) {
       trigger: buttons[0]?.value ?? 0,
       primary: Boolean(buttons[4]?.pressed),
       secondary: Boolean(buttons[5]?.pressed),
+      stickClick: Boolean(buttons[2]?.pressed),
       stickX: axes[2] ?? 0,
       stickY: axes[3] ?? 0,
     };
@@ -2828,6 +2841,13 @@ const delivery = {
   phoneTex: null,
   phoneSignature: '',
   vrSeatBags: [null, null, null, null],
+  walkEyeOffset: (() => {
+    try {
+      const v = Number(localStorage.getItem('familiarWalkEyeOffset'));
+      return Number.isFinite(v) ? Math.max(-0.45, Math.min(0.55, v)) : 0;
+    } catch { return 0; }
+  })(),
+  slotSettles: [],
   pickedBag: null,
   dropped: null,
   delivered: false,
@@ -3868,6 +3888,39 @@ function makeRouteChevronTexture() {
   return tex;
 }
 
+
+// A chunky pop-out button for the dash tablet / VR menu: a physical-feeling
+// slab with a canvas label, tapped by pointing a controller ray at it and
+// pulling the trigger (or A/B shortcuts where they exist).
+function makePopButton(label, color, width = 0.17, height = 0.058) {
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshBasicMaterial({ color });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.028), bodyMat);
+  group.add(body);
+  const canvas = document.createElement('canvas');
+  canvas.width = 384; canvas.height = 128;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const labelMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(width * 0.94, height * 0.9),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false })
+  );
+  labelMesh.position.z = 0.015;
+  group.add(labelMesh);
+  const draw = (text) => {
+    const g = canvas.getContext('2d');
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = '#ffffff';
+    g.font = '800 52px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+    tex.needsUpdate = true;
+  };
+  draw(label);
+  group.userData = { body, bodyMat, draw, baseColor: color, label };
+  return group;
+}
+
 function setupDelivery() {
   if (delivery.sites) return;
   if (!buildDeliverySites()) return;
@@ -3910,7 +3963,7 @@ function setupDelivery() {
     const fillMat = new THREE.MeshBasicMaterial({
       color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false,
     });
-    const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.36), fillMat);
+    const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.24), fillMat);
     fill.rotation.x = -Math.PI / 2;
     group.add(fill);
     const edgeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 });
@@ -3919,8 +3972,8 @@ function setupDelivery() {
       edge.position.set(x, 0.01, z);
       group.add(edge);
     };
-    mkEdge(0.46, 0.035, 0, -0.18); mkEdge(0.46, 0.035, 0, 0.18);
-    mkEdge(0.035, 0.36, -0.22, 0); mkEdge(0.035, 0.36, 0.22, 0);
+    mkEdge(0.375, 0.02, 0, -0.125); mkEdge(0.375, 0.02, 0, 0.125);
+    mkEdge(0.02, 0.26, -0.185, 0); mkEdge(0.02, 0.26, 0.185, 0);
     group.visible = false;
     carVisual.add(group);
     return { x: lx, y: 0.97, z: 0.82, bag: null, group, fillMat, edgeMat };
@@ -3955,31 +4008,48 @@ function setupDelivery() {
   delivery.vrHudCanvas = hudCanvas;
   delivery.vrHudTex = hudTex;
 
-  // Pretend phone mounted in the middle of the car (centre dash in VR).
-  // It runs the mock driver app: order offers with payout, accept/decline,
-  // and the house-number verification at the door.
+  // Fake iPad mounted in the middle of the dash, like a car touchscreen.
+  // It runs the mock driver app: incoming order offers with payout and
+  // region, accept/decline, and the house-number verification. Chunky
+  // pop-out buttons under the screen are tapped with a controller ray.
   const phoneCanvas = document.createElement('canvas');
-  phoneCanvas.width = 420; phoneCanvas.height = 840;
+  phoneCanvas.width = 1024; phoneCanvas.height = 720;
   const phoneTex = new THREE.CanvasTexture(phoneCanvas);
   phoneTex.colorSpace = THREE.SRGBColorSpace;
   const phone = new THREE.Group();
   const phoneBody = new THREE.Mesh(
-    new THREE.BoxGeometry(0.165, 0.335, 0.014),
+    new THREE.BoxGeometry(0.39, 0.285, 0.016),
     new THREE.MeshBasicMaterial({ color: 0x11151b })
   );
   const phoneScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.152, 0.304),
+    new THREE.PlaneGeometry(0.365, 0.256),
     new THREE.MeshBasicMaterial({ map: phoneTex, toneMapped: false })
   );
-  phoneScreen.position.z = 0.008;
+  phoneScreen.position.z = 0.009;
   const phoneMount = new THREE.Mesh(
-    new THREE.BoxGeometry(0.05, 0.1, 0.05),
+    new THREE.BoxGeometry(0.07, 0.12, 0.06),
     new THREE.MeshBasicMaterial({ color: 0x22282f })
   );
-  phoneMount.position.set(0, -0.19, -0.03);
+  phoneMount.position.set(0, -0.19, -0.04);
   phone.add(phoneBody, phoneScreen, phoneMount);
-  phone.position.set(0.02, 1.06, -0.74);
-  phone.rotation.x = -0.32;
+  const acceptBtn = makePopButton('ACCEPT', 0x16a34a, 0.175, 0.06);
+  acceptBtn.position.set(-0.096, -0.185, 0.035);
+  acceptBtn.userData.action = 'accept_offer';
+  const declineBtn = makePopButton('DECLINE', 0xb91c1c, 0.175, 0.06);
+  declineBtn.position.set(0.096, -0.185, 0.035);
+  declineBtn.userData.action = 'decline_offer';
+  phone.add(acceptBtn, declineBtn);
+  const verifyBtns = [0, 1, 2].map((i) => {
+    const btn = makePopButton('—', 0x334155, 0.115, 0.06);
+    btn.position.set((i - 1) * 0.13, -0.185, 0.035);
+    btn.userData.action = `verify_choice:${i}`;
+    btn.visible = false;
+    phone.add(btn);
+    return btn;
+  });
+  delivery.tabletButtons = { accept: acceptBtn, decline: declineBtn, verify: verifyBtns };
+  phone.position.set(0.03, 1.08, -0.72);
+  phone.rotation.x = -0.3;
   phone.visible = false;
   cockpit.add(phone);
   delivery.phone = phone;
@@ -3992,7 +4062,11 @@ function setupDelivery() {
     const bag = createBagGroup(n);
     bag.position.set([-0.48, 0, 0.48][n - 1], 0.97, 0.82);
     bag.rotation.y = Math.PI;
-    bag.scale.setScalar(0.92);
+    bag.scale.setScalar(1);
+    if (bag.userData?.sprite) {
+      bag.userData.sprite.scale.set(0.34, 0.34, 1);
+      bag.userData.sprite.position.y = 0.64;
+    }
     bag.visible = false;
     cockpit.add(bag);
     delivery.vrSeatBags[n] = bag;
@@ -4208,6 +4282,10 @@ function applyWalkingVisuals(onFoot) {
   }
 }
 
+function walkEyeHeight() {
+  return WALK_EYE_HEIGHT + (delivery.walkEyeOffset || 0);
+}
+
 function syncWorldAroundWalker() {
   const w = delivery.walker;
   const a = -w.yaw;
@@ -4217,7 +4295,7 @@ function syncWorldAroundWalker() {
   world.rotation.y = a;
   world.position.set(
     EYE.x - rx,
-    (EYE.y - WALK_EYE_HEIGHT) - w.y,
+    (EYE.y - walkEyeHeight()) - w.y,
     EYE.z - rz
   );
 }
@@ -4237,7 +4315,7 @@ function updateDesktopWalking(dt) {
 
 function updateDesktopWalkCamera() {
   const w = delivery.walker;
-  const eye = w.y + WALK_EYE_HEIGHT;
+  const eye = w.y + walkEyeHeight();
   camera.position.set(w.x, eye, w.z);
   const cp = Math.cos(w.pitch); const sp = Math.sin(w.pitch);
   const fx = -Math.sin(w.yaw) * cp; const fy = sp; const fz = -Math.cos(w.yaw) * cp;
@@ -4254,6 +4332,23 @@ function updateVrWalking(dt) {
   }
   const controllers = readControllers(session.inputSources);
   vr.lastControllers = controllers;
+  // Adjustable-chair head height while walking: hold X to rise slowly,
+  // Y to sink slowly. These buttons keep their driving meanings in the
+  // car (seat align / reseat) — this only runs on foot.
+  const heightRate = 0.22; // metres per second
+  let heightChanged = false;
+  if (controllers.left.primary) {
+    delivery.walkEyeOffset = Math.min(0.55, delivery.walkEyeOffset + heightRate * dt);
+    heightChanged = true;
+  }
+  if (controllers.left.secondary) {
+    delivery.walkEyeOffset = Math.max(-0.45, delivery.walkEyeOffset - heightRate * dt);
+    heightChanged = true;
+  }
+  if (heightChanged) {
+    try { localStorage.setItem('familiarWalkEyeOffset', String(delivery.walkEyeOffset)); } catch { /* ignore */ }
+    showToast(`Head height ${(walkEyeHeight()).toFixed(2)} m (X up · Y down)`);
+  }
   if (controllers.right.primary && !vr.previousPrimary) deliveryInteract();
   vr.previousPrimary = controllers.right.primary;
   // B (right secondary) always gets you back in the car while on foot.
@@ -4433,12 +4528,21 @@ function placeBagInSeatSlot(bag) {
   if (mesh) {
     if (mesh.parent) mesh.parent.remove(mesh);
     carVisual.add(mesh);
-    mesh.position.set(slot.x, slot.y, slot.z);
+    // The bag group's origin is its bottom face, so placing it at the slot
+    // height sets the bag's bottom rectangle exactly on the car's white
+    // rectangle — same footprint, as if you set it down there. It starts a
+    // few centimetres high and settles onto the rectangle.
+    mesh.position.set(slot.x, slot.y + 0.07, slot.z);
     mesh.rotation.set(0, Math.PI, 0);
-    mesh.scale.setScalar(0.92);
-    if (mesh.userData?.sprite) mesh.userData.sprite.visible = true;
+    mesh.scale.setScalar(1);
+    if (mesh.userData?.sprite) {
+      mesh.userData.sprite.visible = true;
+      mesh.userData.sprite.scale.set(0.34, 0.34, 1);
+      mesh.userData.sprite.position.y = 0.64;
+    }
     if (mesh.userData?.glow) mesh.userData.glow.visible = false;
     mesh.visible = true;
+    delivery.slotSettles.push({ mesh, slot, t: 0 });
   }
   bag.slot = slot;
   bag.dropped = false;
@@ -4561,7 +4665,13 @@ function attachCarriedBag(opts = {}) {
   if (!bag) return;
   for (let n = 1; n <= 3; n += 1) {
     const other = delivery.carriedGroups[n];
-    if (other && other !== bag) other.visible = false;
+    if (!other || other === bag) continue;
+    const otherState = delivery.bags.find((b) => b.number === n);
+    if (otherState && (otherState.slot || otherState.dropped)) {
+      other.visible = true; // seated in the car / left on the ground: stays
+    } else {
+      other.visible = false;
+    }
   }
   if (bag.parent) bag.parent.remove(bag);
   if (bag.userData?.sprite) bag.userData.sprite.visible = false;
@@ -5021,6 +5131,8 @@ function makeOffer() {
     houseNumber: house.number,
     distanceM: Math.round(dist),
     estMinutes: Math.max(4, Math.round(4 + dist / 90)),
+    region: 'Yorkville · Fox River zone',
+    dropoffNote: 'Leave at front door',
   };
   delivery.stage = 'offer';
   delivery.offerExpiresAt = performance.now() + 60000;
@@ -5117,16 +5229,24 @@ function drawPhone() {
   const g = canvas.getContext('2d');
   const W = canvas.width; const H = canvas.height;
   const accent = delivery.accent || '#35d6ff';
+  const font = (weight, size) => `${weight} ${size}px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif`;
   g.fillStyle = '#0b1220';
   g.fillRect(0, 0, W, H);
+  // Header bar
   g.fillStyle = '#e11d48';
-  g.fillRect(0, 0, W, 92);
+  g.fillRect(0, 0, W, 96);
   g.fillStyle = '#ffffff';
   g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.font = '800 34px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText('TumaDash', 28, 38);
-  g.font = '600 21px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText(`Driver app · earned $${delivery.earnings.toFixed(2)}`, 28, 70);
+  g.font = font(800, 44);
+  g.fillText('TumaDash', 36, 40);
+  g.font = font(600, 27);
+  g.fillText('Driver app · Yorkville · Fox River zone', 36, 74);
+  g.textAlign = 'right';
+  g.font = font(800, 36);
+  g.fillText(`$${delivery.earnings.toFixed(2)}`, W - 36, 40);
+  g.font = font(600, 24);
+  g.fillText('earned this shift', W - 36, 74);
+  g.textAlign = 'left';
   const wrap = (text, x, y, maxW, lh) => {
     const lines = wrapCanvasText(g, text, maxW);
     lines.forEach((line, i) => g.fillText(line, x, y + i * lh));
@@ -5134,57 +5254,38 @@ function drawPhone() {
   };
   if (!order) {
     g.fillStyle = '#9fb0c3';
-    g.font = '600 26px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    wrap('Waiting for offers…', 28, 160, W - 56, 36);
+    g.font = font(600, 34);
+    wrap('Waiting for offers…', 36, 180, W - 72, 44);
   } else if (stage === 'offer') {
     g.fillStyle = '#ffd54a';
-    g.font = '800 30px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    g.fillText('NEW OFFER', 28, 140);
+    g.font = font(800, 40);
+    g.fillText('INCOMING ORDER', 36, 150);
     g.fillStyle = '#4ade80';
-    g.font = '800 76px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    g.fillText(`$${order.payout.toFixed(2)}`, 28, 205);
-    g.fillStyle = '#eef3f8';
-    g.font = '700 27px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    let y = wrap(`Pickup: ${order.restaurant}`, 28, 272, W - 56, 36);
-    y = wrap(`Drop-off: ${order.address}`, 28, y + 8, W - 56, 36);
+    g.font = font(800, 110);
+    g.fillText(`$${order.payout.toFixed(2)}`, 36, 240);
     g.fillStyle = '#9fb0c3';
-    g.font = '600 24px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    y = wrap(`3 bags · ${order.distanceM} m · ~${order.estMinutes} min`, 28, y + 10, W - 56, 34);
-    y = wrap(`Offer expires in ${secsLeft}s`, 28, y + 6, W - 56, 34);
-    g.fillStyle = '#16a34a';
-    g.beginPath(); g.roundRect(28, H - 210, W - 56, 78, 18); g.fill();
-    g.fillStyle = '#ffffff';
-    g.font = '800 32px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    g.textAlign = 'center';
-    g.fillText('ACCEPT  (A / E)', W / 2, H - 171);
-    g.fillStyle = 'rgba(220,60,60,.25)';
-    g.beginPath(); g.roundRect(28, H - 112, W - 56, 70, 18); g.fill();
-    g.fillStyle = '#fca5a5';
-    g.font = '800 28px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    g.fillText('DECLINE  (B / X)', W / 2, H - 77);
-    g.textAlign = 'left';
+    g.font = font(600, 30);
+    g.fillText(`guaranteed incl. tip · expires in ${secsLeft}s`, 40, 312);
+    g.fillStyle = '#eef3f8';
+    g.font = font(700, 38);
+    let y = wrap(`Pickup: ${order.restaurant}`, 36, 385, W - 72, 48);
+    y = wrap(`Drop-off: ${order.address}`, 36, y + 10, W - 72, 48);
+    g.fillStyle = '#9fb0c3';
+    g.font = font(600, 32);
+    y = wrap(`3 bags · ${order.distanceM} m · ~${order.estMinutes} min · ${order.dropoffNote}`, 36, y + 14, W - 72, 42);
+    g.fillStyle = '#7fd4ff';
+    g.font = font(700, 30);
+    wrap('Point a controller at ACCEPT or DECLINE below and pull the trigger (or A / B).', 36, H - 52, W - 72, 40);
   } else if (stage === 'verify') {
     g.fillStyle = '#ffd54a';
-    g.font = '800 32px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    let y = wrap('🔒 VERIFY HOUSE', 28, 145, W - 56, 40);
+    g.font = font(800, 44);
+    let y = wrap('🔒 VERIFY HOUSE NUMBER', 36, 160, W - 72, 54);
     g.fillStyle = '#eef3f8';
-    g.font = '600 25px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    y = wrap('Tap the number you see on the house plaque:', 28, y + 12, W - 56, 34);
-    delivery.verifyChoices.forEach((choice, i) => {
-      const by = y + 26 + i * 104;
-      const selected = i === delivery.verifyIndex;
-      g.fillStyle = selected ? 'rgba(255,213,74,.28)' : 'rgba(255,255,255,.08)';
-      g.beginPath(); g.roundRect(28, by, W - 56, 84, 16); g.fill();
-      if (selected) { g.strokeStyle = '#ffd54a'; g.lineWidth = 4; g.stroke(); }
-      g.fillStyle = '#ffffff';
-      g.font = '800 44px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-      g.textAlign = 'center';
-      g.fillText(String(choice), W / 2, by + 43);
-      g.textAlign = 'left';
-    });
-    g.fillStyle = '#9fb0c3';
-    g.font = '600 22px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    wrap('Stick / ← → to choose · A / E to confirm', 28, H - 70, W - 56, 30);
+    g.font = font(600, 36);
+    y = wrap(`Order for ${order.address}. Tap the number you actually see on the house plaque — bags stay locked until it matches.`, 36, y + 18, W - 72, 46);
+    g.fillStyle = '#7fd4ff';
+    g.font = font(700, 30);
+    wrap('Point at a number button below and pull the trigger (or stick + A).', 36, H - 52, W - 72, 40);
   } else {
     const titles = {
       to_restaurant: 'Head to pickup',
@@ -5197,23 +5298,23 @@ function drawPhone() {
       done: 'Order complete ✓',
     };
     g.fillStyle = accent;
-    g.font = '800 34px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    let y = wrap(titles[stage] || 'Delivery', 28, 145, W - 56, 42);
+    g.font = font(800, 48);
+    let y = wrap(titles[stage] || 'Delivery', 36, 160, W - 72, 58);
     g.fillStyle = '#eef3f8';
-    g.font = '700 27px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    y = wrap(`${order.restaurant} → ${order.address}`, 28, y + 14, W - 56, 36);
+    g.font = font(700, 38);
+    y = wrap(`${order.restaurant} → ${order.address}`, 36, y + 16, W - 72, 48);
     g.fillStyle = '#9fb0c3';
-    g.font = '600 25px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-    y = wrap(`Order #${order.number} · $${order.payout.toFixed(2)}`, 28, y + 12, W - 56, 34);
-    y = wrap(`Bags ${loadedBagCount()}/3 loaded · ${porchBagCount()}/3 at door`, 28, y + 4, W - 56, 34);
+    g.font = font(600, 34);
+    y = wrap(`Order #${order.number} · $${order.payout.toFixed(2)} · ${order.region}`, 36, y + 14, W - 72, 44);
+    y = wrap(`Bags ${loadedBagCount()}/3 loaded · ${porchBagCount()}/3 at door · ${order.dropoffNote}`, 36, y + 6, W - 72, 44);
     if (stage === 'done') {
       g.fillStyle = '#4ade80';
-      g.font = '800 40px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-      wrap(`+$${order.payout.toFixed(2)} earned`, 28, y + 30, W - 56, 48);
+      g.font = font(800, 54);
+      wrap(`+$${order.payout.toFixed(2)} earned`, 36, y + 40, W - 72, 64);
     } else if (allBagsLoaded() && !delivery.houseVerified) {
       g.fillStyle = '#ffd54a';
-      g.font = '700 25px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-      wrap(`At the house, verify number ${order.houseNumber} on this phone before unloading.`, 28, y + 20, W - 56, 34);
+      g.font = font(700, 34);
+      wrap(`At the house, verify the plaque number on this tablet before unloading.`, 36, y + 28, W - 72, 44);
     }
   }
   tex.needsUpdate = true;
@@ -5540,14 +5641,41 @@ function updateDelivery(dt) {
   if (delivery.phone) {
     delivery.phone.visible = !delivery.onFoot;
     drawPhone();
+    const tb = delivery.tabletButtons;
+    if (tb) {
+      tb.accept.visible = delivery.stage === 'offer';
+      tb.decline.visible = delivery.stage === 'offer';
+      tb.verify.forEach((btn, i) => {
+        btn.visible = delivery.stage === 'verify';
+        if (btn.visible) {
+          const choice = delivery.verifyChoices[i];
+          if (btn.userData.label !== String(choice)) {
+            btn.userData.label = String(choice);
+            btn.userData.draw(String(choice));
+          }
+          btn.userData.bodyMat.color.setHex(i === delivery.verifyIndex ? 0xb45309 : 0x334155);
+        }
+      });
+    }
   }
   // Loaded bags stay visible: in the external car, and behind you in VR.
+  // Their bottoms stay seated exactly on the white rectangles.
+  for (let i = delivery.slotSettles.length - 1; i >= 0; i -= 1) {
+    const settle = delivery.slotSettles[i];
+    settle.t += dt / 0.28;
+    const k = Math.min(1, settle.t);
+    const ease = 1 - (1 - k) * (1 - k);
+    settle.mesh.position.y = settle.slot.y + 0.07 * (1 - ease);
+    if (k >= 1) delivery.slotSettles.splice(i, 1);
+  }
   for (const slot of delivery.seatSlots) {
     if (!slot.bag) continue;
     const mesh = delivery.carriedGroups[slot.bag.number];
     if (mesh) {
       mesh.visible = true;
       if (mesh.userData?.sprite) mesh.userData.sprite.visible = true;
+      const settling = delivery.slotSettles.some((st) => st.mesh === mesh);
+      if (!settling) mesh.position.set(slot.x, slot.y, slot.z);
     }
   }
   for (let n = 1; n <= 3; n += 1) {
@@ -5863,6 +5991,20 @@ async function setupXR() {
     });
     scene.add(grip);
     vr.grips.push(grip);
+    const ray = renderer.xr.getController(index);
+    const rayLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -3),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0x7fd4ff, transparent: true, opacity: 0.55 })
+    );
+    rayLine.name = 'vr-ray-line';
+    ray.add(rayLine);
+    ray.addEventListener('connected', (event) => {
+      ray.userData.handedness = event.data.handedness;
+    });
+    scene.add(ray);
+    vr.rays.push(ray);
   }
 
   renderer.xr.addEventListener('sessionstart', () => {
@@ -5975,6 +6117,7 @@ function tick() {
 
   updateAiTraffic(trafficDt);
   updateDelivery(dt);
+  updateVrUi();
   if (state.mediumTrees) {
     if (state.mode === 'drive') {
       const focus = delivery.onFoot ? delivery.walker : car;
@@ -5992,6 +6135,210 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
+
+
+// ---------------------------------------------------------------------------
+// VR pop-up menu: every web button, usable in headset. Click either
+// thumbstick to pop it up / clear it away; point a controller ray at a
+// button and pull the trigger to tap it. The dash tablet's pop-out
+// buttons work the same way.
+// ---------------------------------------------------------------------------
+let vrMenu = null;
+let vrMenuCanvas = null;
+let vrMenuTex = null;
+let vrMenuSignature = '';
+const VR_MENU_W = 640;
+const VR_MENU_H = 980;
+const VR_MENU_HEADER = 92;
+const VR_MENU_ROW = 63;
+
+function vrMenuButtons() {
+  const driving = state.mode === 'drive';
+  return [
+    { id: 'drive', label: driving ? 'Exit drive' : 'Drive', enabled: true },
+    { id: 'delivery', label: delivery.active ? 'End delivery' : 'Start delivery', enabled: true },
+    { id: 'overview', label: 'Overview', enabled: true },
+    { id: 'top', label: 'Top-down', enabled: true },
+    { id: 'street', label: 'Street level', enabled: true },
+    { id: 'reset', label: 'Reset car', enabled: !delivery.onFoot },
+    { id: 'pin', label: state.pinWanted ? 'Hide pin' : 'Show pin', enabled: true },
+    { id: 'exitDrive', label: 'Exit drive (orbit)', enabled: driving },
+    { id: 'exitCar', label: 'Exit car', enabled: delivery.active && !delivery.onFoot && delivery.stage !== 'done' && delivery.stage !== 'offer' },
+    { id: 'getInCar', label: 'Get in car', enabled: delivery.active && delivery.onFoot },
+    { id: 'accept', label: 'Accept offer', enabled: delivery.stage === 'offer' },
+    { id: 'decline', label: 'Decline offer', enabled: delivery.stage === 'offer' },
+    { id: 'newOrder', label: 'New order', enabled: delivery.stage === 'done' },
+    { id: 'close', label: 'Close menu ✕', enabled: true },
+  ];
+}
+
+function drawVrMenu() {
+  if (!vrMenuCanvas) return;
+  const buttons = vrMenuButtons();
+  const signature = buttons.map((b) => `${b.label}:${b.enabled ? 1 : 0}`).join('|')
+    + `|${vr.menuHover ?? ''}`;
+  if (signature === vrMenuSignature) return;
+  vrMenuSignature = signature;
+  const g = vrMenuCanvas.getContext('2d');
+  g.fillStyle = 'rgba(10,18,28,0.94)';
+  g.beginPath(); g.roundRect(2, 2, VR_MENU_W - 4, VR_MENU_H - 4, 28); g.fill();
+  g.strokeStyle = 'rgba(127,212,255,0.6)'; g.lineWidth = 4; g.stroke();
+  g.fillStyle = '#7fd4ff';
+  g.font = '800 36px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.fillText('☰ Menu', 32, 38);
+  g.fillStyle = '#9fb0c3';
+  g.font = '600 24px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.fillText('Point + trigger to tap · stick-click closes', 32, 70);
+  buttons.forEach((btn, i) => {
+    const y = VR_MENU_HEADER + i * VR_MENU_ROW;
+    const hover = vr.menuHover === btn.id && btn.enabled;
+    g.fillStyle = hover ? 'rgba(53,214,255,0.35)'
+      : (btn.enabled ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.03)');
+    g.beginPath(); g.roundRect(24, y + 5, VR_MENU_W - 48, VR_MENU_ROW - 10, 14); g.fill();
+    if (hover) { g.strokeStyle = '#35d6ff'; g.lineWidth = 3; g.stroke(); }
+    g.fillStyle = btn.enabled ? '#f2f7fc' : '#5b6b7d';
+    g.font = '700 31px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+    g.fillText(btn.label, 44, y + VR_MENU_ROW / 2 + 1);
+  });
+  vrMenuTex.needsUpdate = true;
+}
+
+function setupVrMenu() {
+  if (vrMenu) return;
+  vrMenuCanvas = document.createElement('canvas');
+  vrMenuCanvas.width = VR_MENU_W;
+  vrMenuCanvas.height = VR_MENU_H;
+  vrMenuTex = new THREE.CanvasTexture(vrMenuCanvas);
+  vrMenuTex.colorSpace = THREE.SRGBColorSpace;
+  vrMenu = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.44, 0.44 * VR_MENU_H / VR_MENU_W),
+    new THREE.MeshBasicMaterial({ map: vrMenuTex, transparent: true, toneMapped: false, depthTest: false })
+  );
+  vrMenu.position.set(-0.62, 1.16, -0.92);
+  vrMenu.rotation.y = 0.55;
+  vrMenu.renderOrder = 998;
+  vrMenu.visible = false;
+  rig.add(vrMenu);
+  drawVrMenu();
+}
+
+function vrMenuAction(id) {
+  switch (id) {
+    case 'drive': setMode(state.mode === 'drive' ? 'orbit' : 'drive'); break;
+    case 'delivery': if (delivery.active) endDelivery(); else startDelivery(); break;
+    case 'overview': setMode('orbit'); overview(); break;
+    case 'top': setMode('orbit'); topDown(); break;
+    case 'street': setMode('orbit'); street(); break;
+    case 'reset': resetCar(); break;
+    case 'pin':
+      state.pinWanted = !state.pinWanted;
+      document.getElementById('btnPin').textContent = state.pinWanted ? 'Hide pin' : 'Show pin';
+      updatePinVisibility();
+      break;
+    case 'exitDrive': setMode('orbit'); break;
+    case 'exitCar': exitCarForDelivery(); break;
+    case 'getInCar': enterCarForDelivery(); break;
+    case 'accept': acceptOffer(); break;
+    case 'decline': declineOffer(); break;
+    case 'newOrder': startDelivery(); break;
+    case 'close': vr.menuOpen = false; break;
+    default: break;
+  }
+  vrMenuSignature = '';
+  drawVrMenu();
+}
+
+const vrRaycaster = new THREE.Raycaster();
+const vrRayMatrix = new THREE.Matrix4();
+
+function updateVrUi() {
+  if (!renderer.xr.isPresenting) {
+    if (vrMenu) vrMenu.visible = false;
+    return;
+  }
+  setupVrMenu();
+  const session = renderer.xr.getSession?.();
+  if (!session) return;
+  const controllers = readControllers(session.inputSources);
+  const stickClick = controllers.left.stickClick || controllers.right.stickClick;
+  if (stickClick && !vr.prevStickClick) {
+    vr.menuOpen = !vr.menuOpen;
+    if (vr.menuOpen) { vrMenuSignature = ''; drawVrMenu(); }
+  }
+  vr.prevStickClick = stickClick;
+  vrMenu.visible = vr.menuOpen;
+  if (vr.menuOpen) drawVrMenu();
+
+  // Ray targets: menu panel + tablet pop-out buttons.
+  const targets = [];
+  if (vr.menuOpen) targets.push(vrMenu);
+  const tb = delivery.tabletButtons;
+  if (delivery.phone?.visible && tb) {
+    for (const btn of [tb.accept, tb.decline, ...tb.verify]) {
+      if (btn.visible && btn.userData.body) targets.push(btn.userData.body);
+    }
+  }
+  let hoverAction = null;
+  let hoverMenuId = null;
+  for (const ray of vr.rays) {
+    const side = ray.userData.handedness;
+    const line = ray.getObjectByName('vr-ray-line');
+    if (!side || !targets.length) {
+      if (line) line.visible = false;
+      continue;
+    }
+    if (line) line.visible = vr.menuOpen || delivery.stage === 'offer' || delivery.stage === 'verify';
+    vrRayMatrix.identity().extractRotation(ray.matrixWorld);
+    vrRaycaster.ray.origin.setFromMatrixPosition(ray.matrixWorld);
+    vrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(vrRayMatrix);
+    vrRaycaster.far = 4;
+    const hits = vrRaycaster.intersectObjects(targets, false);
+    const trigger = controllers[side]?.trigger ?? 0;
+    const triggerEdge = trigger > 0.55 && !vr.prevTrigger[side];
+    vr.prevTrigger[side] = trigger > 0.55;
+    if (!hits.length) continue;
+    const hit = hits[0];
+    if (line) {
+      const pts = line.geometry.attributes.position;
+      pts.setZ(1, -Math.max(0.15, hit.distance));
+      pts.needsUpdate = true;
+    }
+    if (hit.object === vrMenu && hit.uv) {
+      const y = (1 - hit.uv.y) * VR_MENU_H;
+      const idx = Math.floor((y - VR_MENU_HEADER) / VR_MENU_ROW);
+      const btn = vrMenuButtons()[idx];
+      if (btn && y >= VR_MENU_HEADER) {
+        hoverMenuId = btn.id;
+        if (triggerEdge && btn.enabled) vrMenuAction(btn.id);
+      }
+    } else {
+      const action = hit.object.parent?.userData?.action;
+      if (action) {
+        hoverAction = action;
+        if (triggerEdge) {
+          if (action === 'accept_offer') acceptOffer();
+          else if (action === 'decline_offer') declineOffer();
+          else if (action.startsWith('verify_choice:')) {
+            delivery.verifyIndex = Number(action.split(':')[1]);
+            confirmVerify();
+          }
+        }
+      }
+    }
+  }
+  if (vr.menuHover !== hoverMenuId) {
+    vr.menuHover = hoverMenuId;
+    if (vr.menuOpen) drawVrMenu();
+  }
+  if (tb) {
+    for (const btn of [tb.accept, tb.decline, ...tb.verify]) {
+      const hot = hoverAction && btn.userData.action === hoverAction;
+      btn.scale.setScalar(hot ? 1.12 : 1);
+      btn.position.z = hot ? 0.05 : 0.035;
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Buttons
