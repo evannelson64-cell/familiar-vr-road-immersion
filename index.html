@@ -4142,7 +4142,12 @@ function dropCarriedBag(bag) {
   if (mesh) {
     if (mesh.parent) mesh.parent.remove(mesh);
     world.add(mesh);
-    mesh.position.set(x, y, z);
+    // Magnetic rear‑seat spots: left and right of centre, slightly behind the car
+    const spotX = Math.sin(w.yaw) * 2.8;
+    const spotZ = Math.cos(w.yaw) * 2.8 + 1.4;
+    let sx = w.x + spotX; let sz = w.z + spotZ;
+    if (!canWalkerStand(sx, sz)) { sx = w.x; sz = w.z; }
+    mesh.position.set(sx, y, sz);
     mesh.rotation.set(0, w.yaw + Math.PI, 0);
     mesh.scale.setScalar(1);
     if (mesh.userData?.sprite) mesh.userData.sprite.visible = true;
@@ -4157,8 +4162,8 @@ function dropCarriedBag(bag) {
   delivery.dropped = { bag, mesh };
   bag.dropped = true;
   bag.active = false;
-  bag.world = { x, y, z };
-  showToast(`Bag #${bag.number} set down — squeeze near its handle to pick it up again`);
+  bag.world = { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z };
+  showToast(`Bag #${bag.number} set down magnetically behind the car`);
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
@@ -4187,8 +4192,14 @@ function attachCarriedBag(opts = {}) {
     grip.add(bag);
     delivery.grabGrip = grip;
     delivery.grabHand = opts.hand || grip.userData.handedness || 'right';
-    bag.position.set(0, -0.46, -0.04);
-    bag.rotation.set(0.15, 0, 0.08);
+    // Magnetic back‑seat spots: two positions behind the driver, left and right
+    const spots = [
+      { x: 0.85, y: -0.20, z: 0.10 },
+      { x: -0.85, y: -0.20, z: 0.10 },
+    ];
+    const spot = spots[delivery.pickedBag.number - 1 || 0];
+    bag.position.set(spot.x, spot.y, spot.z);
+    bag.rotation.set(0, 0, 0);
     bag.scale.setScalar(0.9);
     bag.visible = true;
     return;
