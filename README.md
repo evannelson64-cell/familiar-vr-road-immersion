@@ -54,6 +54,12 @@ Logs and PID files live in `~/YorkvilleVR/.run/` (gitignored in the repo's own
 `.run/` for direct `./launch.sh` runs), and `quest-link.txt` there always has
 the current Quest URL.
 
+Re-running `launch.sh` / the desktop app reuses a bridge only when it answers
+with live vehicles. A bridge that is listening but stale or streaming zero cars
+is restarted automatically, so the shortcut never silently reuses an empty
+simulation. The bridge also restarts SUMO from the start of the route file when
+its finite ~1 hour traffic schedule drains, so long sessions keep AI traffic.
+
 Stop the background services with `./stop.sh` (it also stops the runtime copy)
 or `~/YorkvilleVR/stop.sh`. Direct repo runs (`./launch.sh` / `./run_traffic.sh`)
 still use the SUMO toolchain on `/Volumes/Untitled`, and the G29 needs its base

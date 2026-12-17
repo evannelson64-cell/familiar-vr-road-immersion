@@ -75,6 +75,67 @@ http_ready() {
   curl -fsS --max-time 1 http://127.0.0.1:8000/index.html >/dev/null 2>&1
 }
 
+stop_process() {
+  local pid="$1"
+  kill "$pid" 2>/dev/null || return 0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -9 "$pid" 2>/dev/null || true
+}
+
+# A long-running SUMO run can eventually drain its finite route file. Treat a
+# bridge that answers but streams zero vehicles as stale instead of reusing it.
+bridge_healthy() {
+  [ -x "$VENV" ] || return 1
+  "$VENV" - "$TOKEN" >/dev/null 2>&1 <<'PY'
+import asyncio, json, sys
+import websockets
+
+async def probe():
+    token = sys.argv[1]
+    async with websockets.connect("ws://127.0.0.1:8765", open_timeout=2, close_timeout=1) as ws:
+        if token:
+            await ws.send(json.dumps({"hello": token}))
+        for _ in range(80):
+            msg = json.loads(await asyncio.wait_for(ws.recv(), 1.5))
+            if msg.get("type") == "state":
+                return bool(msg.get("vehicles"))
+    return False
+
+async def main():
+    try:
+        return await asyncio.wait_for(probe(), 4)
+    except Exception:
+        return False
+
+sys.exit(0 if asyncio.run(main()) else 1)
+PY
+}
+
+stop_bridge_service() {
+  local listener pid child
+  listener="$(lsof -nP -tiTCP:8765 -sTCP:LISTEN 2>/dev/null | head -1 || true)"
+  if [ -n "$listener" ]; then
+    for child in $(pgrep -P "$listener" 2>/dev/null || true); do
+      stop_process "$child"
+    done
+    stop_process "$listener"
+  fi
+  if [ -f "$STATE/bridge.pid" ]; then
+    pid="$(cat "$STATE/bridge.pid" 2>/dev/null || true)"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && stop_process "$pid"
+    rm -f "$STATE/bridge.pid"
+  fi
+  pkill -f "$ROOT/traffic/sumo_bridge.py" 2>/dev/null || true
+  pkill -f "$ROOT/sumo/deps/sumo/bin/sumo -c $ROOT/sumo/net/sumo.sumocfg" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    port_listening 8765 || break
+    sleep 0.1
+  done
+}
+
 # --- stable bridge token (kept in .traffic_token, gitignored) ----------------
 if [ ! -s "$TOKEN_FILE" ]; then
   python3 -c 'import secrets; print(secrets.token_urlsafe(12))' >"$TOKEN_FILE"
@@ -102,10 +163,19 @@ if ! http_ready; then
 fi
 
 # --- SUMO traffic bridge -----------------------------------------------------
+if port_listening 8765; then
+  if bridge_healthy; then
+    log_line "reusing healthy SUMO bridge (traffic active)"
+  else
+    log_line "existing bridge on 8765 is stale or empty; restarting it"
+    stop_bridge_service
+  fi
+fi
 if ! port_listening 8765; then
   [ -x "$VENV" ] || fail "Python environment .venv-traffic is missing."
   [ -x "$SUMO_BIN" ] || fail "SUMO not found at $SUMO_BIN. Plug in the external drive and try again."
   log_line "starting SUMO bridge on ws://127.0.0.1:8765"
+  : >"$STATE/bridge.log"
   (
     cd "$SUMO_NET" || exit 1
     PYTHONPATH="$SUMO_TOOLS" nohup "$VENV" -u "$ROOT/traffic/sumo_bridge.py" \
@@ -125,6 +195,9 @@ if ! port_listening 8765; then
     grep -q "warm-up done" "$STATE/bridge.log" 2>/dev/null && break
     sleep 0.2
   done
+  if ! bridge_healthy; then
+    fail "SUMO bridge started but is not streaming vehicles. See $STATE/bridge.log"
+  fi
 fi
 
 # --- Logitech G29 reader ------------------------------------------------------

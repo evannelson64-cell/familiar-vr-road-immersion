@@ -189,12 +189,8 @@ def start_sumo(args):
     traci.start(cmd)
 
 
-async def simulate(args):
-    """Step SUMO and broadcast; pace to real time."""
-    loop = asyncio.get_running_loop()
-    step_len = float(args.step_length or 0.1)
-
-    # Warm up quickly so there is traffic the moment a client connects.
+def warm_up(args):
+    """Fast-forward so there is traffic the moment a client connects."""
     if args.warmup > 0:
         target = float(args.warmup)
         print(f"[bridge] warming up to t={target:.0f}s …")
@@ -202,7 +198,37 @@ async def simulate(args):
             traci.simulationStep()
         print(f"[bridge] warm-up done: {len(traci.vehicle.getIDList())} vehicles")
 
+
+def restart_sumo(args):
+    """Start a fresh SUMO run once the finite route file has drained."""
+    EGO_IDS.clear()
+    EGO_ROUTES.clear()
+    EGO_REMOVE.clear()
+    try:
+        traci.close()
+    except Exception:
+        pass
+    start_sumo(args)
+    warm_up(args)
+
+
+async def simulate(args):
+    """Step SUMO and broadcast; pace to real time."""
+    loop = asyncio.get_running_loop()
+    step_len = float(args.step_length or 0.1)
+
+    warm_up(args)
+
     while True:
+        # The Yorkville route file only covers the first hour of sim time.
+        # Instead of holding an empty map for the rest of the session, start
+        # a fresh SUMO run so AI traffic keeps flowing during long drives.
+        if (not args.stop_when_empty
+                and traci.simulation.getMinExpectedNumber() == 0
+                and traci.simulation.getTime() > 5):
+            print(f"[bridge] simulation drained at t={traci.simulation.getTime():.0f}s; restarting fresh traffic")
+            restart_sumo(args)
+
         t0 = loop.time()
         update_egos()
         traci.simulationStep()
