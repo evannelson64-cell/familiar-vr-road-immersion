@@ -146,31 +146,39 @@ automatically.
 Requires a venv with `pygame`, `websockets` and SUMO's `traci` on
 `PYTHONPATH` (`.venv-traffic`, gitignored).
 
-> **Live SUMO traffic on a headset:** the page connects to the bridge at
-> `wss://<page-host>:8765` when served over HTTPS. GitHub Pages can serve the VR
-> page, but it cannot proxy the local bridge, so the HUD reads "offline" there.
-> Point the page at a TLS tunnel instead:
+> **Live SUMO traffic + G29 on a headset (GitHub Pages HTTPS):** GitHub Pages
+> only serves static HTTPS files; it cannot connect to the Mac's localhost. The
+> page therefore opens an outbound `wss://` WebSocket to the stable **Tailscale
+> Funnel** hostname `wss://evans-macbook-pro.tail9029bd.ts.net`, which Tailscale
+> proxies to `ws://127.0.0.1:8765` on the Mac. SUMO traffic and G29 wheel frames
+> both flow through that one socket. This is why `./launch.sh` / the Desktop app
+> starts the Funnel as well as the bridge and wheel reader.
+>
+> The Pages build has the stable funnel host and token built in as defaults, so
+> the plain bookmark below now works directly on the Quest — no query string or
+> one-time setup link is needed:
 >
 > ```text
-> https://evannelson64-cell.github.io/familiar-vr-road-immersion/?bridge=wss://your-tunnel-host
+> https://evannelson64-cell.github.io/familiar-vr-road-immersion/
 > ```
 >
-> `./launch.sh` sets up a stable **Tailscale Funnel** hostname automatically and
-> writes the complete one-time link (with token) to `.run/quest-link.txt`. Open
-> it once in the Quest browser: the page saves the bridge URL and token in
-> `localStorage`, so the plain
-> `https://evannelson64-cell.github.io/familiar-vr-road-immersion/` bookmark works
-> on every later visit. The hostname does not change between restarts.
+> Open it, press **Enter VR**, and drive. Start **Yorkville Drive** on the Mac
+> first; the HUD reads `SUMO traffic: 13 vehicles · G29 wheel` once connected.
+> Old bookmarks carrying a dead Cloudflare quick-tunnel hostname are cleaned up
+> and switched to the stable funnel automatically. The page also still accepts
+> an explicit `?bridge=wss://other-host&token=…` override, saves it once and
+> strips both parameters from the address bar so future bookmarks stay clean.
 >
-> A Cloudflare quick tunnel also works without an account, but its hostname
-> changes whenever `cloudflared` restarts, so the Quest link must be regenerated:
+> A Cloudflare quick tunnel remains an alternative, but its hostname changes
+> whenever `cloudflared` restarts:
 >
 > ```bash
 > cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --protocol http2
 > ```
 >
 > The query parameter accepts `wss://`, `https://`, or a bare hostname, so any
-> other TLS reverse proxy in front of the bridge works too.
+> other TLS reverse proxy in front of the bridge works too. The Quest does not
+> need Tailscale installed.
 
 ## What was built
 
@@ -398,11 +406,15 @@ plain `ws://localhost` server, so live traffic requires the local server.
 three additions: `--token` (clients must send `{"hello": TOKEN}` first), a player
 **ego vehicle** (the viewer sends its pose at 10 Hz so AI cars brake for you), and
 per-player filtering (only cars within 500 m are streamed). `./launch.sh` is the
-easiest way to start it: it brings up the Funnel, the bridge, the G29 reader and
-the local viewer, and writes the single Quest link containing
-`?bridge=wss://<host>&token=<token>` to `.run/quest-link.txt`. (`./run_traffic.sh`
-is the older console-only alternative.) The page stores both values in
-`localStorage` and removes them from the address bar, so the plain GitHub Pages
-bookmark works after the first visit. Needs a Python venv with `websockets` and
-`traci` on `PYTHONPATH` (`.venv-traffic`, gitignored) and the external drive
-mounted. The Quest does not need Tailscale installed.
+easiest way to start it: it brings up the Funnel, the bridge, the G29 wheel
+reader and the local viewer. The GitHub Pages build already defaults to the
+stable funnel host and token, so the plain Pages bookmark works on the Quest;
+`.run/quest-link.txt` still contains an explicit `?bridge=wss://<host>&token=…`
+link for convenience. (`./run_traffic.sh` is the older console-only alternative.)
+The page stores query overrides in `localStorage`, removes them from the address
+bar, ignores stale Cloudflare quick-tunnel URLs saved on the headset, and
+automatically falls back to the stable funnel if it sees an expired one. Needs a
+Python venv with `websockets` and `traci` on `PYTHONPATH`
+(`.venv-traffic`, gitignored) and the external drive mounted for direct repo
+runs (the Desktop app uses its self-contained copy in `~/YorkvilleVR`). The
+Quest does not need Tailscale installed.

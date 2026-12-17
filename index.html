@@ -208,24 +208,51 @@ scene.add(sun);
 const aiTraffic = new THREE.Group();
 world.add(aiTraffic);
 const aiCars = new Map();
-// The bridge normally lives on the page's own host at :8765. A `?bridge=`
-// query parameter can point it at a tunnel (e.g. a Cloudflare quick tunnel)
-// when the page is served from GitHub Pages.
-// `?token=` is saved to localStorage once so the plain bookmark keeps working.
-const AI_TOKEN = (() => {
+// The bridge normally lives on the page's own host at :8765. GitHub Pages is
+// HTTPS-only static hosting, so it cannot reach the Mac's localhost directly:
+// the page opens an outbound `wss://` connection to Tailscale Funnel instead.
+// The funnel hostname and token below are stable defaults for the Pages build,
+// making the plain GitHub Pages bookmark work on the Quest with no query string.
+// Keep PUBLIC_TOKEN in sync with .traffic_token.
+// `?bridge=` / `?token=` links still override them (and are saved once), then
+// are stripped from the address bar so bookmarks stay clean.
+const GITHUB_PAGES = /\.github\.io$/i.test(location.hostname);
+const PUBLIC_BRIDGE = 'wss://evans-macbook-pro.tail9029bd.ts.net';
+const PUBLIC_TOKEN = 'GCTA16ikOaCz0b0s';
+const isQuickTunnel = (url) => /(^|\/\/)[^/]*\.trycloudflare\.com/i.test(url);
+
+const BRIDGE_PARAMS = (() => {
   const q = new URLSearchParams(location.search);
-  if (q.has('token')) {
-    localStorage.setItem('trafficToken', q.get('token'));
+  const bridge = q.get('bridge');
+  const token = q.get('token');
+  if (q.has('token') || q.has('bridge')) {
+    if (token) localStorage.setItem('trafficToken', token);
+    if (bridge) localStorage.setItem('trafficBridge', bridge);
     q.delete('token');
+    q.delete('bridge');
     history.replaceState(null, '', location.pathname + (q.toString() ? `?${q}` : ''));
   }
-  return localStorage.getItem('trafficToken') || '';
+  return { bridge, token };
+})();
+
+let AI_TOKEN = (() => {
+  let token = BRIDGE_PARAMS.token || localStorage.getItem('trafficToken') || '';
+  if (!token && GITHUB_PAGES) {
+    token = PUBLIC_TOKEN;
+    try { localStorage.setItem('trafficToken', token); } catch (err) { /* ignore */ }
+  }
+  return token;
 })();
 
 function resolveBridgeUrl() {
-  const q = new URLSearchParams(location.search);
-  if (q.has('bridge')) localStorage.setItem('trafficBridge', q.get('bridge'));
-  const requested = q.get('bridge') || localStorage.getItem('trafficBridge');
+  let requested = BRIDGE_PARAMS.bridge;
+  if (!requested) {
+    requested = localStorage.getItem('trafficBridge') || '';
+    // Cloudflare quick-tunnel hostnames die when cloudflared restarts; don't
+    // let one saved from an old session block the stable funnel forever.
+    if (GITHUB_PAGES && isQuickTunnel(requested)) requested = '';
+  }
+  if (!requested && GITHUB_PAGES) requested = PUBLIC_BRIDGE;
   if (requested) {
     let url = requested.trim().replace(/\/+$/, '');
     if (/^https:\/\//i.test(url)) url = `wss://${url.slice(8)}`;
@@ -286,7 +313,7 @@ function updateAiHud() {
     aiHud.textContent = `SUMO traffic: ${AI.count} vehicle${AI.count === 1 ? '' : 's'} · ${source}`;
     aiHud.style.color = '#4ade80';
   } else {
-    aiHud.textContent = 'SUMO traffic: offline (run the bridge to enable)';
+    aiHud.textContent = 'SUMO traffic: offline (start Yorkville Drive on the Mac)';
     aiHud.style.color = '#c8d6e5';
   }
 }
@@ -365,14 +392,31 @@ function connectAiTraffic() {
       wheelIn.t = performance.now();
     }
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     AI.ws = null;
     AI.connected = false;
     AI.count = 0;
     for (const rec of aiCars.values()) rec.mesh.visible = false;
     updateAiHud();
-    AI.retry = Math.min(AI.retry + 1, 6);
-    setTimeout(connectAiTraffic, 1000 * AI.retry);
+    let delay = 0;
+    // Self-heal an old bookmark carrying an expired Cloudflare quick tunnel:
+    // switch to the stable Tailscale Funnel and retry straight away.
+    if (GITHUB_PAGES && isQuickTunnel(AI.url)) {
+      AI.url = PUBLIC_BRIDGE;
+      try { localStorage.setItem('trafficBridge', PUBLIC_BRIDGE); } catch (err) { /* ignore */ }
+      delay = 300;
+      AI.retry = 1;
+    } else if (GITHUB_PAGES && ev?.code === 4001 && AI_TOKEN !== PUBLIC_TOKEN) {
+      // Stale/rotated token stored on the headset: use the Pages default.
+      AI_TOKEN = PUBLIC_TOKEN;
+      try { localStorage.setItem('trafficToken', AI_TOKEN); } catch (err) { /* ignore */ }
+      delay = 300;
+      AI.retry = 1;
+    } else {
+      AI.retry = Math.min(AI.retry + 1, 6);
+      delay = 1000 * AI.retry;
+    }
+    setTimeout(connectAiTraffic, delay);
   };
   ws.onerror = () => { try { ws.close(); } catch (err) {} };
 }
