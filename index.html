@@ -1122,6 +1122,9 @@ const vr = {
   menuHover: null,
   prevStickClick: false,
   prevTrigger: { left: false, right: false },
+  prevSqueezeUi: { left: false, right: false },
+  prevPrimaryUi: { left: false, right: false },
+  verifyDwellStart: 0,
   ghosts: { left: null, right: null },
   frame: null,
   // Fine seat alignment so the virtual wheel can be lined up with a real G29.
@@ -2297,13 +2300,13 @@ function readControllers(inputSources) {
     const axes = pad.axes ?? [];
     result[side] = {
       connected: true,
-      // xr-standard: 0 trigger, 1 squeeze, 2 thumbstick click,
-      // 3 thumbstick touch, 4 A/X, 5 B/Y.
+      // xr-standard: 0 trigger, 1 squeeze, 2 touchpad, 3 thumbstick
+      // click (press the joystick straight in), 4 A/X, 5 B/Y.
       squeeze: buttons[1]?.value ?? 0,
       trigger: buttons[0]?.value ?? 0,
       primary: Boolean(buttons[4]?.pressed),
       secondary: Boolean(buttons[5]?.pressed),
-      stickClick: Boolean(buttons[2]?.pressed),
+      stickClick: Boolean(buttons[3]?.pressed),
       stickX: axes[2] ?? 0,
       stickY: axes[3] ?? 0,
     };
@@ -6409,7 +6412,7 @@ function drawVrMenu() {
   g.fillText('☰ Menu', 32, 38);
   g.fillStyle = '#9fb0c3';
   g.font = '600 24px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText('Point + trigger to tap · stick-click closes', 32, 70);
+  g.fillText('Point + trigger to tap · left joystick press closes', 32, 70);
   buttons.forEach((btn, i) => {
     const y = VR_MENU_HEADER + i * VR_MENU_ROW;
     const hover = vr.menuHover === btn.id && btn.enabled;
@@ -6450,7 +6453,7 @@ function setupVrMenu() {
   hg.fillStyle = '#cfe9ff';
   hg.font = '700 40px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   hg.textAlign = 'center'; hg.textBaseline = 'middle';
-  hg.fillText('☰ Click thumbstick for menu', 320, 50);
+  hg.fillText('☰ Press LEFT joystick for menu', 320, 50);
   const hintTex = new THREE.CanvasTexture(hintCanvas);
   hintTex.colorSpace = THREE.SRGBColorSpace;
   vrMenuHint = new THREE.Mesh(
@@ -6504,7 +6507,7 @@ function updateVrUi() {
   const session = renderer.xr.getSession?.();
   if (!session) return;
   const controllers = readControllers(session.inputSources);
-  const stickClick = controllers.left.stickClick || controllers.right.stickClick;
+  const stickClick = controllers.left.stickClick; // left joystick press = menu
   if (stickClick && !vr.prevStickClick) {
     vr.menuOpen = !vr.menuOpen;
     if (vr.menuOpen) { vrMenuSignature = ''; drawVrMenu(); }
@@ -6547,14 +6550,32 @@ function updateVrUi() {
     const triggerEdge = trigger > 0.55 && !vr.prevTrigger[side];
     vr.prevTrigger[side] = trigger > 0.55;
     if (!hits.length) {
-      // Magnetic cone: during verification, pulling the trigger while
-      // pointing roughly at the house number counts as tapping it.
-      if (triggerEdge && delivery.stage === 'verify' && houseSite?.plaque) {
+      // Foolproof verify: point roughly at the house number (wide cone)
+      // and pull trigger / press A / squeeze — or just hold the point
+      // for a moment — and it counts as tapping the number.
+      if (delivery.stage === 'verify' && houseSite?.plaque) {
         const plaqueWorld = houseSite.plaque.getWorldPosition(new THREE.Vector3());
         const toPlaque = plaqueWorld.sub(vrRaycaster.ray.origin);
         const dist = toPlaque.length();
         const angle = vrRaycaster.ray.direction.angleTo(toPlaque.normalize());
-        if (dist < 38 && angle < 0.42) tapHouseNumber();
+        const inCone = dist < 60 && angle < 0.65;
+        const ctrl = controllers[side] ?? {};
+        const squeezeEdge = (ctrl.squeeze ?? 0) > 0.55 && !vr.prevSqueezeUi[side];
+        vr.prevSqueezeUi[side] = (ctrl.squeeze ?? 0) > 0.55;
+        const primaryEdge = Boolean(ctrl.primary) && !vr.prevPrimaryUi[side];
+        vr.prevPrimaryUi[side] = Boolean(ctrl.primary);
+        if (inCone && (triggerEdge || squeezeEdge || primaryEdge)) {
+          tapHouseNumber();
+          vr.verifyDwellStart = 0;
+        } else if (inCone && side === 'right') {
+          if (!vr.verifyDwellStart) vr.verifyDwellStart = performance.now();
+          else if (performance.now() - vr.verifyDwellStart > 650) {
+            tapHouseNumber();
+            vr.verifyDwellStart = 0;
+          }
+        } else if (side === 'right') {
+          vr.verifyDwellStart = 0;
+        }
       }
       continue;
     }

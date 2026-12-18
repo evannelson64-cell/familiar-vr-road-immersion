@@ -166,12 +166,12 @@ walks/strafes, the right stick turns, either grip squeezes to grab/release a
 bag handle, `A` interacts with the delivery prompt, and `B` gets back in the
 car. Hold `X` / `Y` on foot to raise/lower your head height slowly like an
 adjustable chair (saved between sessions; in the car they keep their driving
-functions). Click either thumbstick in VR to pop up a menu mirroring every
+functions). Press the **left joystick straight in** (thumbstick click) in VR to pop up a menu mirroring every
 web button — Drive, Start/End delivery, Overview, Top-down, Street level,
 Reset car, pin toggle, Exit drive, Exit/Get in car, Accept/Decline, Verify
 house number, New order — point a controller ray at a button and pull the
-trigger to tap it; stick-click again (or Close) clears it away. A small
-"click thumbstick for menu" hint is always visible in VR, and a big
+trigger to tap it; pressing it again (or Close) clears it away. A small
+"press LEFT joystick for menu" hint is always visible in VR, and a big
 **START DELIVERY** button sits on the dash in-headset so a shift can begin
 without touching web mode first. The three porch rectangles are visible
 from the moment you drive up to the house. A small delivery HUD is
