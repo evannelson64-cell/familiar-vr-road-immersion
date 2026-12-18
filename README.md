@@ -601,3 +601,10 @@ Python venv with `websockets` and `traci` on `PYTHONPATH`
 (`.venv-traffic`, gitignored) and the external drive mounted for direct repo
 runs (the Desktop app uses its self-contained copy in `~/YorkvilleVR`). The
 Quest does not need Tailscale installed.
+
+
+Walking is brisk (about 5 m/s in VR). The parked car always sits level —
+terrain tilt eases flat when stopped/on foot. At the house an **ADDRESS
+OK** context window pops up in VR showing the order address and house
+number; bags cannot be set down until you tap OK (or tap/point at the
+number itself), then you're good to drop the bags on the porch rectangles.
