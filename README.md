@@ -608,3 +608,10 @@ terrain tilt eases flat when stopped/on foot. At the house an **ADDRESS
 OK** context window pops up in VR showing the order address and house
 number; bags cannot be set down until you tap OK (or tap/point at the
 number itself), then you're good to drop the bags on the porch rectangles.
+
+
+Grabbed bags swing like a pendulum (damped-spring sim driven by hand
+movement) and settle. Address verification is a deliberate mini-puzzle:
+a panel shows the order address and three house numbers (one match, two
+distractors) — tap the matching number to unlock the bags. Pointing at
+the house alone never verifies, so it cannot happen by accident.
