@@ -2848,6 +2848,7 @@ const delivery = {
     } catch { return 0; }
   })(),
   slotSettles: [],
+  verifyArmed: false,
   pickedBag: null,
   dropped: null,
   delivered: false,
@@ -3790,6 +3791,49 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   );
   plaque.scale.set(4.4, 2.2, 1);
   porch.add(ring, post, orb, plaque);
+  // Three square drop-off rectangles on the porch, same magnetic language
+  // as the back seat: release a bag anywhere near a free one and it seats
+  // itself bottom-aligned inside the square.
+  const sideVec = { x: -site.front.z, z: site.front.x };
+  site.porchSlots = [-0.62, 0, 0.62].map((offset) => {
+    const x = site.porch.x + sideVec.x * offset + site.front.x * 0.18;
+    const z = site.porch.z + sideVec.z * offset + site.front.z * 0.18;
+    const y = state.height.at(x, z) + 0.07;
+    const slotGroup = new THREE.Group();
+    slotGroup.position.set(x, y, z);
+    slotGroup.rotation.y = Math.atan2(site.front.x, site.front.z);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), fillMat);
+    fill.rotation.x = -Math.PI / 2;
+    slotGroup.add(fill);
+    const edgeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
+    });
+    const mkEdge = (w, d, ex, ez) => {
+      const edge = new THREE.Mesh(new THREE.PlaneGeometry(w, d), edgeMat);
+      edge.rotation.x = -Math.PI / 2;
+      edge.position.set(ex, 0.004, ez);
+      slotGroup.add(edge);
+    };
+    mkEdge(0.4, 0.025, 0, -0.195); mkEdge(0.4, 0.025, 0, 0.195);
+    mkEdge(0.025, 0.4, -0.195, 0); mkEdge(0.025, 0.4, 0.195, 0);
+    slotGroup.visible = false;
+    porch.add(slotGroup);
+    return { x, y, z, group: slotGroup, fillMat, edgeMat, bag: null };
+  });
+  // Oversized invisible tap target around the house number: pointing
+  // anywhere near the plaque counts, like the magnetic bag grab.
+  const plaqueHit = new THREE.Mesh(
+    new THREE.BoxGeometry(3.6, 2.2, 0.8),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  plaqueHit.position.copy(plaque.position);
+  plaqueHit.rotation.y = Math.atan2(site.front.x, site.front.z);
+  plaqueHit.userData.action = 'tap_house_number';
+  porch.add(plaqueHit);
+  site.plaqueHit = plaqueHit;
   if (site.door) {
     const doorSlab = new THREE.Mesh(
       new THREE.BoxGeometry(1.05, 2.15, 0.12),
@@ -4047,7 +4091,14 @@ function setupDelivery() {
     phone.add(btn);
     return btn;
   });
-  delivery.tabletButtons = { accept: acceptBtn, decline: declineBtn, verify: verifyBtns };
+  const verifyStartBtn = makePopButton('VERIFY', 0xb45309, 0.2, 0.06);
+  verifyStartBtn.position.set(0, -0.185, 0.035);
+  verifyStartBtn.userData.action = 'arm_verify';
+  verifyStartBtn.visible = false;
+  phone.add(verifyStartBtn);
+  delivery.tabletButtons = {
+    accept: acceptBtn, decline: declineBtn, verify: verifyBtns, verifyStart: verifyStartBtn,
+  };
   phone.position.set(0.03, 1.08, -0.72);
   phone.rotation.x = -0.3;
   phone.visible = false;
@@ -4588,7 +4639,7 @@ function releaseVrBag() {
   const bag = delivery.pickedBag;
   if (!bag) return;
   const house = delivery.sites?.house;
-  if (delivery.stage === 'to_porch' && house && dist2D(delivery.walker, house.porch) < 3.4) {
+  if (delivery.stage === 'to_porch' && house && dist2D(delivery.walker, house.porch) < 4.2) {
     completeDelivery();
     return;
   }
@@ -4769,9 +4820,12 @@ function computeDeliveryPrompt() {
     };
   }
   if (delivery.stage === 'verify') {
+    const near = delivery.onFoot && dist2D(delivery.walker, house.porch) < 15;
     return {
-      label: `Confirm house number ${delivery.verifyChoices[delivery.verifyIndex]} (${vr ? 'stick' : '← →'} to change)`,
-      action: 'verify_confirm', kind: 'warn',
+      label: vr
+        ? `Point at the glowing house number ${house.number} and pull the trigger to verify`
+        : (near ? `Tap house number ${house.number} to verify` : `Walk up to the house and tap number ${house.number}`),
+      action: 'verify_tap', kind: 'warn',
     };
   }
   if (!delivery.onFoot) {
@@ -4782,7 +4836,7 @@ function computeDeliveryPrompt() {
     if (allBagsLoaded() && spd < 2.5
       && (dist2D(car, house.porch) < 26 || dist2D(car, house.center) < 30)) {
       if (!delivery.houseVerified) {
-        return { label: 'Verify the house number on the phone', action: 'verify_start', kind: 'warn' };
+        return { label: `Arrived — exit and verify house number ${house.number}`, action: 'exit_car', kind: 'good' };
       }
       return {
         label: `House ${house.number} verified — exit and deliver`,
@@ -4796,7 +4850,7 @@ function computeDeliveryPrompt() {
   if (delivery.pickedBag) {
     // Porch first: if the car is parked close to the door, releasing a bag
     // at the house must deliver it, not snap it back into the seat.
-    if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 3.4) {
+    if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 4.2) {
       return {
         label: `Leave bag #${delivery.pickedBag.number} by the front door of ${house.number} (${porchBagCount() + 1}/${orderBagCount()})`,
         action: 'deliver', kind: 'good',
@@ -4889,7 +4943,7 @@ function exitCarForDelivery() {
   applyWalkingVisuals(true);
   keys.clear();
   if (allBagsLoaded() && !delivery.houseVerified && porchBagCount() === 0
-    && house && dist2D(delivery.walker, house.porch) < 34) {
+    && house && dist2D(delivery.walker, house.porch) < 44) {
     beginVerify();
   } else if (delivery.stage === 'to_customer') delivery.stage = 'unload';
   else if (!allBagsLoaded() && porchBagCount() === 0) delivery.stage = 'pickup';
@@ -4994,8 +5048,8 @@ function completeDelivery() {
     return;
   }
   const { house } = delivery.sites;
-  if (dist2D(delivery.walker, house.porch) > 3.6) {
-    showToast(`Walk bag #${bag.number} to the glowing ring by the front door of ${house.number}`, 'warn');
+  if (dist2D(delivery.walker, house.porch) > 4.6) {
+    showToast(`Walk bag #${bag.number} to a white rectangle by the front door of ${house.number}`, 'warn');
     return;
   }
   // Place this bag on the porch / by the front door. Bags sit side by side
@@ -5014,12 +5068,34 @@ function completeDelivery() {
   hideCarriedBags();
   const delivered = delivery.deliveredBags?.[bag.number];
   if (delivered) {
-    const side = { x: -house.front.z, z: house.front.x };
-    const offset = (spotIndex - (orderBagCount() - 1) / 2) * 0.85;
-    const px = house.porch.x + side.x * offset;
-    const pz = house.porch.z + side.z * offset;
-    delivered.position.set(px, state.height.at(px, pz) + 0.01, pz);
-    delivered.rotation.y = Math.atan2(house.front.x, house.front.z) + Math.PI;
+    // Magnetic porch rectangle: nearest free square wins, any bag in any
+    // square, bottom seated exactly inside it with the same settle.
+    const freeSlots = (house.porchSlots || []).filter((slot) => !slot.bag);
+    let slot = null;
+    let bestD = Infinity;
+    for (const candidate of freeSlots) {
+      const d = dist2D(delivery.walker, candidate);
+      if (d < bestD) { bestD = d; slot = candidate; }
+    }
+    if (slot) {
+      slot.bag = bag.number;
+      delivered.position.set(slot.x, slot.y + 0.07, slot.z);
+      delivered.rotation.y = Math.atan2(house.front.x, house.front.z) + Math.PI;
+      delivery.slotSettles.push({ mesh: delivered, slot, t: 0 });
+    } else {
+      const side = { x: -house.front.z, z: house.front.x };
+      const offset = (spotIndex - (orderBagCount() - 1) / 2) * 0.85;
+      const px = house.porch.x + side.x * offset;
+      const pz = house.porch.z + side.z * offset;
+      delivered.position.set(px, state.height.at(px, pz) + 0.01, pz);
+      delivered.rotation.y = Math.atan2(house.front.x, house.front.z) + Math.PI;
+    }
+    delivered.scale.setScalar(1);
+    if (delivered.userData?.sprite) {
+      delivered.userData.sprite.visible = true;
+      delivered.userData.sprite.scale.set(0.34, 0.34, 1);
+      delivered.userData.sprite.position.y = 0.64;
+    }
     if (delivered.parent !== world) world.add(delivered);
     delivered.visible = true;
   }
@@ -5058,6 +5134,11 @@ function deliveryInteract() {
   if (action === 'accept_offer') acceptOffer();
   else if (action === 'verify_start') beginVerify();
   else if (action === 'verify_confirm') confirmVerify();
+  else if (action === 'verify_tap') {
+    const house = delivery.sites.house;
+    if (delivery.onFoot && dist2D(delivery.walker, house.porch) < 15) tapHouseNumber();
+    else showToast(`Walk closer to the house, then tap number ${house.number}`, 'warn');
+  }
   else if (action === 'exit_car') exitCarForDelivery();
   else if (action === 'enter_car') enterCarForDelivery();
   else if (action === 'load_trunk') loadDeliveryTrunk();
@@ -5180,8 +5261,33 @@ function beginVerify() {
   }
   delivery.verifyChoices = choices;
   delivery.verifyIndex = 0;
+  delivery.verifyArmed = false;
   delivery.stage = 'verify';
-  showToast('🔒 Verify the house number on the plaque before unloading', 'warn');
+  showToast('🔒 Press VERIFY on the tablet, then tap the glowing house number', 'warn');
+  updateDeliveryUI(true);
+}
+
+// The fun part: hunt for the number on the house and tap it. The tap
+// target is oversized and magnetic — pointing anywhere near the plaque
+// counts, same forgiveness as the bag grab.
+function tapHouseNumber() {
+  if (delivery.stage !== 'verify' || delivery.houseVerified) return;
+  const house = delivery.sites.house;
+  delivery.houseVerified = true;
+  delivery.verifyArmed = false;
+  delivery.verifyChoices = [];
+  delivery.stage = delivery.onFoot ? 'unload' : 'to_customer';
+  showToast(`✓ ${house.number} matches the app — verified! Grab a bag from the back seat`, 'good');
+  recomputeRoute(true);
+  setDeliverySiteVisibility();
+  updateDeliveryUI(true);
+}
+
+function armVerify() {
+  if (delivery.stage !== 'verify') return;
+  delivery.verifyArmed = true;
+  showToast(`Now tap the glowing number ${delivery.sites.house.number} on the house`, 'warn');
+  delivery.phoneSignature = '';
   updateDeliveryUI(true);
 }
 
@@ -5221,7 +5327,7 @@ function drawPhone() {
   const signature = [
     stage, order?.number ?? 0, order?.payout ?? 0, secsLeft,
     loadedBagCount(), porchBagCount(), delivery.houseVerified ? 1 : 0,
-    delivery.verifyIndex, delivery.verifyChoices.join(','),
+    delivery.verifyIndex, delivery.verifyChoices.join(','), delivery.verifyArmed ? 1 : 0,
     Math.round(delivery.earnings * 100), delivery.accent,
   ].join('|');
   if (signature === delivery.phoneSignature) return;
@@ -5282,10 +5388,12 @@ function drawPhone() {
     let y = wrap('🔒 VERIFY HOUSE NUMBER', 36, 160, W - 72, 54);
     g.fillStyle = '#eef3f8';
     g.font = font(600, 36);
-    y = wrap(`Order for ${order.address}. Tap the number you actually see on the house plaque — bags stay locked until it matches.`, 36, y + 18, W - 72, 46);
+    y = wrap(delivery.verifyArmed
+      ? `Now tap the glowing number ${order.houseNumber} on the house itself to confirm it matches.`
+      : `Order for ${order.address}. Press VERIFY below, then tap the number on the house — bags stay locked until it matches.`, 36, y + 18, W - 72, 46);
     g.fillStyle = '#7fd4ff';
     g.font = font(700, 30);
-    wrap('Point at a number button below and pull the trigger (or stick + A).', 36, H - 52, W - 72, 40);
+    wrap(delivery.verifyArmed ? 'Point at the house number and pull the trigger.' : 'Point at VERIFY below and pull the trigger (or A).', 36, H - 52, W - 72, 40);
   } else {
     const titles = {
       to_restaurant: 'Head to pickup',
@@ -5431,7 +5539,9 @@ function deliveryGuidance(order, stage) {
         ? `Phone offer: $${order.payout.toFixed(2)} for ${order.address} (${order.distanceM} m). A accepts, B declines for a different house.`
         : `Phone offer: $${order.payout.toFixed(2)} for ${order.address} (${order.distanceM} m). Accept, or decline for a different house.`;
     case 'verify':
-      return 'Look at the number on the house plaque, choose the matching number on the phone, then confirm. Bags stay locked until it matches.';
+      return delivery.verifyArmed
+        ? `Tap the glowing number ${order.houseNumber} on the house to verify it matches the app.`
+        : 'Press VERIFY on the tablet, then tap the glowing house number on the house. Bags stay locked until it matches.';
     case 'to_restaurant':
       return `Drive into the orange PARK HERE ring at Tuma Street Kitchen, slowly — you step out automatically. Order #${order.number} is all ${total} bags.`;
     case 'pickup':
@@ -5447,13 +5557,13 @@ function deliveryGuidance(order, stage) {
     case 'to_customer':
       return delivery.houseVerified
         ? `House ${order.houseNumber} verified. Park by ${order.address}, step out, and take the bags to the front door.`
-        : `Follow the glowing cyan road ribbon to ${order.address}. When you arrive, verify the plaque number on the phone before unloading.`;
+        : `Follow the glowing cyan road ribbon to ${order.address}. Pull up and slow down — you step out automatically, then tap the house number to verify.`;
     case 'unload':
       return vrFoot
-        ? `Verify house number ${order.houseNumber}, then squeeze either grip near any bag in the back seat (${porchBagCount()}/${total} at the door).`
-        : `Verify house number ${order.houseNumber}, then take any bag from the back seat with E (${porchBagCount()}/${total} at the door).`;
+        ? `Squeeze either grip near any bag in the back seat (${porchBagCount()}/${total} at the door).`
+        : `Take any bag from the back seat with E (${porchBagCount()}/${total} at the door).`;
     case 'to_porch':
-      return `Walk to the glowing ring by the front door of ${order.houseNumber} and leave the bag there (${porchBagCount() + 1}/${total}).`;
+      return `Walk to the white rectangles by the front door of ${order.houseNumber} and release the bag near a free one — it seats itself (${porchBagCount() + 1}/${total}).`;
     case 'done':
       return 'Thank you — order complete! Press New order for another randomized house.';
     default:
@@ -5639,14 +5749,30 @@ function updateDelivery(dt) {
   }
   // Pretend phone lives in the middle of the car while a delivery is active.
   if (delivery.phone) {
-    delivery.phone.visible = !delivery.onFoot;
+    // The tablet comes with you on foot at the house, floating at your
+    // side like a carried iPad; in the car it sits centre-dash.
+    const carryTablet = delivery.onFoot && renderer.xr.isPresenting
+      && ['verify', 'unload', 'to_porch'].includes(delivery.stage);
+    if (carryTablet && delivery.phone.parent !== rig) {
+      rig.add(delivery.phone);
+      delivery.phone.position.set(0.5, 1.0, -0.85);
+      delivery.phone.rotation.set(-0.25, -0.45, 0);
+    } else if (!carryTablet && delivery.phone.parent !== cockpit) {
+      cockpit.add(delivery.phone);
+      delivery.phone.position.set(0.03, 1.08, -0.72);
+      delivery.phone.rotation.set(-0.3, 0, 0);
+    }
+    delivery.phone.visible = !delivery.onFoot || carryTablet;
     drawPhone();
     const tb = delivery.tabletButtons;
     if (tb) {
       tb.accept.visible = delivery.stage === 'offer';
       tb.decline.visible = delivery.stage === 'offer';
+      if (tb.verifyStart) {
+        tb.verifyStart.visible = delivery.stage === 'verify' && !delivery.verifyArmed;
+      }
       tb.verify.forEach((btn, i) => {
-        btn.visible = delivery.stage === 'verify';
+        btn.visible = false; // tapping the house number replaced the choices
         if (btn.visible) {
           const choice = delivery.verifyChoices[i];
           if (btn.userData.label !== String(choice)) {
@@ -5702,7 +5828,7 @@ function updateDelivery(dt) {
   // is in the back seat.
   if (!delivery.onFoot && state.mode === 'drive') {
     const { kiosk, house } = delivery.sites;
-    if (dist2D(car, kiosk.parking) > 10 && dist2D(car, house.porch) > 22) {
+    if (dist2D(car, kiosk.parking) > 10 && dist2D(car, house.porch) > 34) {
       delivery.autoExitArmed = true;
     }
   }
@@ -5713,10 +5839,15 @@ function updateDelivery(dt) {
       exitCarForDelivery();
       showToast(`Parked — walk to the counter and grab the bags (${loadedBagCount()}/${orderBagCount()} loaded)`);
     } else if ((allBagsLoaded() || porchBagCount() > 0)
-      && delivery.stage === 'to_customer' && delivery.houseVerified
-      && dist2D(car, house.porch) < 14) {
+      && delivery.stage === 'to_customer'
+      && (dist2D(car, house.roadPoint) < 17 || dist2D(car, house.porch) < 26
+        || dist2D(car, house.center) < 30)) {
+      // Forgiving arrival: pulling up anywhere near the house and slowing
+      // down releases you into walking mode — no exact ring to hit.
       exitCarForDelivery();
-      showToast(`Parked at ${house.address} — house ${house.number} verified, grab a bag from the back seat`);
+      showToast(delivery.houseVerified
+        ? `Arrived at ${house.address} — grab a bag from the back seat`
+        : `Arrived at ${house.address} — press VERIFY on the tablet, then tap the house number`, 'good');
     }
   }
   const ringOn = !delivery.onFoot
@@ -5776,8 +5907,30 @@ function updateDelivery(dt) {
         house.porchRing.scale.setScalar(ps);
       }
       if (house.plaque) {
-        const ps = 1 + 0.035 * Math.sin(now * 0.0035);
+        const verifying = delivery.stage === 'verify';
+        const amp = verifying ? 0.14 : 0.035;
+        const ps = 1 + amp * Math.sin(now * (verifying ? 0.009 : 0.0035));
         house.plaque.scale.set(4.4 * ps, 2.2 * ps, 1);
+      }
+      if (house.porchSlots) {
+        const showSlots = delivery.houseVerified
+          && ['unload', 'to_porch', 'done'].includes(delivery.stage);
+        let nearestFreePorch = null;
+        if (delivery.pickedBag && delivery.stage === 'to_porch') {
+          let bestD = Infinity;
+          for (const slot of house.porchSlots) {
+            if (slot.bag) continue;
+            const d = dist2D(delivery.walker, slot);
+            if (d < bestD) { bestD = d; nearestFreePorch = slot; }
+          }
+        }
+        for (const slot of house.porchSlots) {
+          slot.group.visible = showSlots || Boolean(slot.bag);
+          const hot = slot === nearestFreePorch && dist2D(delivery.walker, slot) < 4.5;
+          slot.fillMat.opacity = slot.bag ? 0.3 : (hot ? 0.5 : 0.18);
+          slot.edgeMat.opacity = hot ? 1 : 0.85;
+          slot.edgeMat.color.setHex(hot ? 0x7fe7ff : 0xffffff);
+        }
       }
     }
   }
@@ -6275,9 +6428,13 @@ function updateVrUi() {
   if (vr.menuOpen) targets.push(vrMenu);
   const tb = delivery.tabletButtons;
   if (delivery.phone?.visible && tb) {
-    for (const btn of [tb.accept, tb.decline, ...tb.verify]) {
-      if (btn.visible && btn.userData.body) targets.push(btn.userData.body);
+    for (const btn of [tb.accept, tb.decline, tb.verifyStart, ...tb.verify]) {
+      if (btn?.visible && btn.userData.body) targets.push(btn.userData.body);
     }
+  }
+  const houseSite = delivery.sites?.house;
+  if (delivery.stage === 'verify' && houseSite?.plaqueHit && houseSite.porchGroup?.visible) {
+    targets.push(houseSite.plaqueHit);
   }
   let hoverAction = null;
   let hoverMenuId = null;
@@ -6319,6 +6476,8 @@ function updateVrUi() {
         if (triggerEdge) {
           if (action === 'accept_offer') acceptOffer();
           else if (action === 'decline_offer') declineOffer();
+          else if (action === 'arm_verify') armVerify();
+          else if (action === 'tap_house_number') tapHouseNumber();
           else if (action.startsWith('verify_choice:')) {
             delivery.verifyIndex = Number(action.split(':')[1]);
             confirmVerify();
@@ -6332,7 +6491,8 @@ function updateVrUi() {
     if (vr.menuOpen) drawVrMenu();
   }
   if (tb) {
-    for (const btn of [tb.accept, tb.decline, ...tb.verify]) {
+    for (const btn of [tb.accept, tb.decline, tb.verifyStart, ...tb.verify]) {
+      if (!btn) continue;
       const hot = hoverAction && btn.userData.action === hoverAction;
       btn.scale.setScalar(hot ? 1.12 : 1);
       btn.position.z = hot ? 0.05 : 0.035;

@@ -142,14 +142,18 @@ the current target.
    streets (recent houses are not repeated), outlined in the order colour,
    with its specific house number floating above it and on a porch plaque,
    and a front-door marker on the road-facing wall inferred from the
-   footprint geometry. On arrival the phone runs a fake security check:
-   choose the number you actually see on the plaque (stick / `←` `→`, then
-   `A` / `E`, or tap it in the panel). The bags stay locked until it
-   matches (the number buttons pop out under the tablet screen too); then
-   you step out automatically near the house.
-6. Grab the bags from the back seat one at a time, in any order, and leave
-   each one in the glowing ring by the front door / porch (release the grip,
-   or press `E`). The panel counts `1/3`, `2/3`, `3/3` at the door; when all
+   footprint geometry. Pull up anywhere near the house and slow down —
+   arrival is forgiving, no exact ring to hit — and you step out into
+   walking mode automatically. The tablet comes with you, floating at your
+   side: press **VERIFY** on it, then hunt for the glowing house number on
+   the house and tap it with a controller ray + trigger (oversized magnetic
+   target; `E`/`A` when close, panel choices as a fallback). The bags stay
+   locked until the number matches the app.
+6. Walk to the back seat, grab the bags one at a time in any order, and
+   release each near one of the three white square rectangles on the front
+   porch — it seats itself bottom-aligned inside the square, same magnetic
+   snap as the back seat, any bag in any square (release the grip, or
+   press `E`). The panel counts `1/3`, `2/3`, `3/3` at the door; when all
    three are placed, "Thank you — order complete" shows with the payout
    added to your shift earnings on the phone, the highlight turns green, and
    **New order** brings the next offer.
