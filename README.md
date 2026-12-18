@@ -647,3 +647,8 @@ Porch pads float about 1.5 ft above ground. The address sign is a small
 plaque on the house (no giant floating sign/pillar); verification puzzle
 unchanged. The floating right-side instruction HUD is removed — the dash
 tablet is the only delivery UI in VR.
+
+
+Completing a delivery fires a double confetti cannon at the porch, banks
+the payout into a persistent 🏦 BANK total (localStorage, counts up on
+the tablet), and shows an exaggerated money celebration message.
