@@ -663,3 +663,9 @@ three bags are counted on the porch.
 Celebration is now 5x confetti (1,200 pieces per volley, shared
 geometry/materials) plus 320 green $100 bills fluttering down, a big
 joke banner over the porch, and 28 rotating canned money jokes.
+
+
+Confetti now spreads over a ~12 m area (bills over 14 m) instead of one
+dense point. The joke banner shows a big green +$ payout and bank total,
+and 90 gold coins burst around the porch then vacuum into a floating
+piggy bank.
