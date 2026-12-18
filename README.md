@@ -615,3 +615,11 @@ movement) and settle. Address verification is a deliberate mini-puzzle:
 a panel shows the order address and three house numbers (one match, two
 distractors) — tap the matching number to unlock the bags. Pointing at
 the house alone never verifies, so it cannot happen by accident.
+
+
+Only the delivery house gets a nicer low-poly model (CC0 casa_media from
+kayquer's Low Poly City Kit, loaded from CDN, scaled/oriented onto the
+real footprint; all other geometry untouched, map house remains if the
+CDN is unreachable). Grabbed bags use real pendulum physics: a verlet
+point mass on a 0.42 m string pinned at the grip, driven by gravity and
+hand acceleration — a weight dangling from your fingers, no sine waves.
