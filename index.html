@@ -3858,8 +3858,8 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   // itself bottom-aligned inside the square.
   const sideVec = { x: -site.front.z, z: site.front.x };
   site.porchSlots = [-0.62, 0, 0.62].map((offset) => {
-    const x = site.porch.x + sideVec.x * offset + site.front.x * 0.18;
-    const z = site.porch.z + sideVec.z * offset + site.front.z * 0.18;
+    const x = site.porch.x + sideVec.x * offset + site.front.x * 0.95;
+    const z = site.porch.z + sideVec.z * offset + site.front.z * 0.95;
     // Always above ground: sample terrain at the square's corners too
     // and sit proud of the highest point, so slopes/porch geometry can
     // never bury the rectangle.
@@ -4357,10 +4357,12 @@ function currentTargetInfo() {
 }
 
 // Sneaky upgrade: only the delivery house gets a nicer low-poly model
-// (CC0, kayquer Low Poly City Kit via CDN), scaled/oriented onto its real
+// (CC0 Modern Two-Story House, 18.5k tris, Mint via CDN; front door +
+// garage verified on the model's +Z face by texture sampling), scaled/
+// oriented onto its real
 // footprint. Every other house keeps the existing geometry untouched.
 // If the CDN is unreachable, nothing changes — the map house remains.
-const HERO_HOUSE_URL = 'https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@main/models/residencial/casa_sobrado.glb';
+const HERO_HOUSE_URL = 'https://cdn.mint.gg/owned-artifacts/3cb3349b0b0a09bad6d323f9ff964ac36157b026135b7d7f163052975273096e';
 function loadHeroHouse() {
   if (delivery.heroHouse || delivery.heroHouseLoading) return;
   delivery.heroHouseLoading = true;
@@ -4383,26 +4385,21 @@ function loadHeroHouse() {
 function buildHeroDressing() {
   const group = new THREE.Group();
   const glowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false });
-  const trimMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const bushMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 1 });
   const pathMat = new THREE.MeshStandardMaterial({ color: 0xb8b0a4, roughness: 1 });
-  for (const [x, y] of [[-0.55, 0.42], [0.55, 0.42], [-0.55, 0.95], [0.55, 0.95], [0, 0.95]]) {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.36), glowMat);
-    win.position.set(x, y, 0.962);
-    group.add(win);
-    const frame = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.4), trimMat);
-    frame.position.set(x, y, 0.958);
-    group.add(frame);
-  }
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), glowMat);
-  lamp.position.set(0.28, 0.62, 0.99);
+  const driveMat = new THREE.MeshStandardMaterial({ color: 0x8a8d90, roughness: 1 });
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), glowMat);
+  lamp.position.set(-0.42, -0.05, 0.9);
   group.add(lamp);
-  const path = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 1.5), pathMat);
-  path.position.set(0, 0.015, 1.65);
+  const path = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.02, 0.9), pathMat);
+  path.position.set(-0.55, -0.5, 1.3);
   group.add(path);
-  for (const x of [-0.8, -0.45, 0.45, 0.8]) {
-    const bush = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), bushMat);
-    bush.position.set(x, 0.13, 1.02);
+  const drive = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.02, 0.95), driveMat);
+  drive.position.set(0.32, -0.5, 1.32);
+  group.add(drive);
+  for (const x of [-0.88, 0.9]) {
+    const bush = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), bushMat);
+    bush.position.set(x, -0.42, 0.92);
     bush.scale.y = 0.75;
     group.add(bush);
   }
@@ -4419,16 +4416,17 @@ function placeHeroHouse() {
     if (delivery.heroDress) delivery.heroDress.visible = false;
     return;
   }
-  // Model is a 1.9 x 1.04 x 1.9 tile with origin at ground centre.
+  // Model bounds 1.90 x 1.03 x 1.73, centre origin, front door/garage
+  // on +Z (verified). Yaw +Z toward the street/driveway side so the
+  // real front door faces the road and the pads sit before it.
   const w = (house.width || 10) * 1.04;
   const d = (house.depth || 9) * 1.04;
   const front = house.front || { x: 0, z: 1 };
-  // Footprint axes may not align with front; scale in model space then
-  // yaw the front (+Z) toward the street.
-  model.scale.set(w / 1.9, Math.max(w, d) / 1.9, d / 1.9);
+  const sy = (Math.max(w, d) / 1.9) * 1.15;
+  model.scale.set(w / 1.9, sy, d / 1.73);
   model.rotation.set(0, Math.atan2(front.x, front.z), 0);
   const groundY = Math.min(house.center.y, house.porch?.y ?? house.center.y);
-  model.position.set(house.center.x, groundY - 0.05, house.center.z);
+  model.position.set(house.center.x, groundY + 0.51 * sy - 0.05, house.center.z);
   model.visible = true;
   if (delivery.heroDress) {
     delivery.heroDress.scale.copy(model.scale);
@@ -4842,7 +4840,7 @@ function releaseVrBag() {
   const bag = delivery.pickedBag;
   if (!bag) return;
   const house = delivery.sites?.house;
-  if (delivery.stage === 'to_porch' && house && dist2D(delivery.walker, house.porch) < 4.2) {
+  if (delivery.stage === 'to_porch' && house && dist2D(delivery.walker, house.porch) < 6.0) {
     completeDelivery();
     return;
   }
@@ -5068,7 +5066,7 @@ function computeDeliveryPrompt() {
   if (delivery.pickedBag) {
     // Porch first: if the car is parked close to the door, releasing a bag
     // at the house must deliver it, not snap it back into the seat.
-    if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 4.2) {
+    if (delivery.stage === 'to_porch' && dist2D(w, house.porch) < 6.0) {
       return {
         label: `Leave bag #${delivery.pickedBag.number} by the front door of ${house.number} (${porchBagCount() + 1}/${orderBagCount()})`,
         action: 'deliver', kind: 'good',
@@ -5270,7 +5268,7 @@ function completeDelivery() {
     return;
   }
   const { house } = delivery.sites;
-  if (dist2D(delivery.walker, house.porch) > 4.6) {
+  if (dist2D(delivery.walker, house.porch) > 6.5) {
     showToast(`Walk bag #${bag.number} to a white rectangle by the front door of ${house.number}`, 'warn');
     return;
   }
@@ -5512,7 +5510,13 @@ function updateBagSwing(dt) {
   const sub = 2;
   const h = step / sub;
   for (let i = 0; i < sub; i += 1) {
-    const vel = pend.pos.clone().sub(pend.prev).multiplyScalar(1 - 0.85 * h);
+    // Wind resistance: linear + quadratic air drag, so fast swings
+    // bleed energy quickly (like a real bag catching air) while slow
+    // hanging stays natural. Bags no longer fly around.
+    const rawVel = pend.pos.clone().sub(pend.prev);
+    const speed = rawVel.length() / h;
+    const drag = 1 / (1 + (0.55 + 0.85 * speed) * h);
+    const vel = rawVel.multiplyScalar(drag);
     pend.prev.copy(pend.pos);
     pend.pos.add(vel);
     pend.pos.y -= 9.8 * h * h; // gravity

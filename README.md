@@ -629,3 +629,15 @@ The hero house wears warm glowing windows, a porch lamp, path and bushes.
 Porch drop-off rectangles sit proud of the highest terrain corner, render
 through geometry, and have glowing corner posts, so they are always
 visible above ground.
+
+
+Bag pendulum includes quadratic wind resistance, so fast swings bleed
+energy like a real bag catching air. Porch landing pads sit clear of the
+house/bushes toward the street and magnetically snap bags from up to
+about 6 m — geometry never blocks the snap.
+
+
+Hero house is now the CC0 Modern Two-Story House (18.5k tris, textured,
+Mint CDN) with its verified front-door/garage face (+Z) yawed toward the
+road/driveway, plus porch lamp, path, driveway and bushes. Stacked on
+the wind-resistance + magnetic-pads changes.
