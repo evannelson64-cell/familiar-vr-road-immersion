@@ -4183,16 +4183,19 @@ function setupDelivery() {
   );
   okScreen.renderOrder = 999;
   okPanel.add(okScreen);
-  const okBtn = makePopButton('✓ ADDRESS OK', 0x16a34a, 0.3, 0.075);
-  okBtn.position.set(0, -0.22, 0.01);
-  okBtn.userData.action = 'verify_ok';
-  okPanel.add(okBtn);
+  const okBtns = [-0.19, 0, 0.19].map((x) => {
+    const btn = makePopButton('?', 0x2563eb, 0.16, 0.075);
+    btn.position.set(x, -0.22, 0.01);
+    btn.userData.action = 'verify_choice';
+    okPanel.add(btn);
+    return btn;
+  });
   okPanel.position.set(0, 1.28, -1.05);
   okPanel.rotation.x = -0.08;
   okPanel.visible = false;
   rig.add(okPanel);
   delivery.verifyOkPanel = okPanel;
-  delivery.verifyOkBtn = okBtn;
+  delivery.verifyOkBtns = okBtns;
   delivery.verifyOkCanvas = okCanvas;
   delivery.verifyOkTex = okTex;
   delivery.verifyOkSignature = '';
@@ -4839,6 +4842,11 @@ function attachCarriedBag(opts = {}) {
     // Magnetic handle snap: the bag hangs from its handle in your grip.
     bag.position.set(0, -0.52, 0.03);
     bag.rotation.set(0.12, 0, 0);
+    // Pendulum state: a little kick on grab, then it swings and settles.
+    delivery.bagSwing = {
+      x: 0.18, z: 0.06, vx: 0.9, vz: 0.25,
+      prevPos: null, prevVel: null,
+    };
     bag.scale.setScalar(1);
     bag.visible = true;
     return;
@@ -4920,7 +4928,7 @@ function computeDeliveryPrompt() {
     const near = delivery.onFoot && dist2D(delivery.walker, house.porch) < 26;
     return {
       label: vr
-        ? `Point at the glowing house number ${house.number} and pull the trigger to verify`
+        ? `Tap the matching house number to verify the address`
         : (near ? `Tap house number ${house.number} to verify` : `Walk up to the house and tap number ${house.number}`),
       action: 'verify_tap', kind: 'warn',
     };
@@ -5236,9 +5244,7 @@ function deliveryInteract() {
   else if (action === 'verify_start') beginVerify();
   else if (action === 'verify_confirm') confirmVerify();
   else if (action === 'verify_tap') {
-    const house = delivery.sites.house;
-    if (delivery.onFoot && dist2D(delivery.walker, house.porch) < 26) tapHouseNumber();
-    else showToast(`Walk closer to the house, then tap number ${house.number}`, 'warn');
+    showToast('Check the address, then tap the matching house number', 'warn');
   }
   else if (action === 'exit_car') exitCarForDelivery();
   else if (action === 'enter_car') enterCarForDelivery();
@@ -5363,16 +5369,56 @@ function beginVerify() {
   delivery.verifyChoices = choices;
   delivery.verifyIndex = 0;
   delivery.verifyArmed = false;
+  delivery.verifyWrong = null;
+  delivery.verifyOkSignature = '';
   delivery.stage = 'verify';
   showToast('🔒 Press VERIFY on the tablet, then tap the glowing house number', 'warn');
   updateDeliveryUI(true);
+}
+
+// Simple pendulum physics for a grabbed bag: damped spring driven by
+// hand acceleration, so the bag lags, swings a little, and settles —
+// real-ish without a physics engine.
+function updateBagSwing(dt) {
+  const bag = delivery.pickedBag
+    ? delivery.carriedGroups[delivery.pickedBag.number] : null;
+  if (!bag || !delivery.grabGrip || !delivery.bagSwing || dt <= 0) return;
+  const sw = delivery.bagSwing;
+  const pos = delivery.grabGrip.getWorldPosition(new THREE.Vector3());
+  let accelX = 0; let accelZ = 0;
+  if (sw.prevPos && sw.prevVel) {
+    const vel = pos.clone().sub(sw.prevPos).divideScalar(dt);
+    const accel = vel.sub(sw.prevVel).divideScalar(dt);
+    // Express hand acceleration in grip space (forward / sideways).
+    const inv = delivery.grabGrip.getWorldQuaternion(new THREE.Quaternion()).invert();
+    accel.applyQuaternion(inv);
+    accelX = THREE.MathUtils.clamp(accel.z, -18, 18);
+    accelZ = THREE.MathUtils.clamp(accel.x, -18, 18);
+    sw.prevVel = pos.clone().sub(sw.prevPos).divideScalar(dt);
+  } else {
+    sw.prevVel = new THREE.Vector3();
+  }
+  sw.prevPos = pos;
+  const gOverL = 9.8 / 0.45; // pendulum length ~ handle to bag centre
+  const damping = 1.15;
+  const step = Math.min(dt, 0.033);
+  sw.vx += (-gOverL * Math.sin(sw.x) - damping * sw.vx + accelX * 0.55) * step;
+  sw.vz += (-gOverL * Math.sin(sw.z) - damping * sw.vz - accelZ * 0.55) * step;
+  sw.x = THREE.MathUtils.clamp(sw.x + sw.vx * step, -0.55, 0.55);
+  sw.z = THREE.MathUtils.clamp(sw.z + sw.vz * step, -0.55, 0.55);
+  bag.rotation.x = 0.12 + sw.x;
+  bag.rotation.z = sw.z;
 }
 
 function drawVerifyOkPanel() {
   const canvas = delivery.verifyOkCanvas;
   if (!canvas || !delivery.order) return;
   const house = delivery.sites.house;
-  const signature = `${delivery.order.address}|${house.number}`;
+  if (!delivery.verifyChoices.length) {
+    const n = house.number;
+    delivery.verifyChoices = [n, n + 2, n - 2].sort(() => Math.random() - 0.5);
+  }
+  const signature = `${delivery.order.address}|${house.number}|${delivery.verifyChoices.join(',')}|${delivery.verifyWrong ?? ''}`;
   if (signature === delivery.verifyOkSignature) return;
   delivery.verifyOkSignature = signature;
   const g = canvas.getContext('2d');
@@ -5384,18 +5430,27 @@ function drawVerifyOkPanel() {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = '#ffb347';
   g.font = '800 40px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText('🔒 VERIFY ADDRESS', W / 2, 62);
+  g.fillText('🔒 CHECK THE ADDRESS', W / 2, 62);
   g.fillStyle = '#eef3f8';
   g.font = '700 44px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.fillText(delivery.order.address, W / 2, 140);
   g.fillStyle = '#9fb0c3';
   g.font = '600 34px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
-  g.fillText(`House number on the house: ${house.number}`, W / 2, 212);
-  g.fillText('Matches? Tap ADDRESS OK below.', W / 2, 272);
+  g.fillText('Tap the matching house number:', W / 2, 212);
+  g.fillText(delivery.verifyWrong
+    ? `✗ ${delivery.verifyWrong} is not it — check again`
+    : 'One matches the address above.', W / 2, 272);
   g.fillStyle = '#ffe1b3';
   g.font = '700 32px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
   g.fillText('Bags unlock after verification', W / 2, 340);
   delivery.verifyOkTex.needsUpdate = true;
+  (delivery.verifyOkBtns ?? []).forEach((btn, i) => {
+    const value = delivery.verifyChoices[i];
+    btn.userData.draw(String(value ?? '?'));
+    btn.userData.value = value;
+    btn.userData.bodyMat.color.setHex(
+      value === delivery.verifyWrong ? 0xdc2626 : 0x2563eb);
+  });
 }
 
 // The fun part: hunt for the number on the house and tap it. The tap
@@ -5879,6 +5934,7 @@ function updateDelivery(dt) {
     return;
   }
   if (delivery.startBtn) delivery.startBtn.visible = false;
+  updateBagSwing(dt);
   if (delivery.verifyOkPanel) {
     const showOk = delivery.stage === 'verify' && delivery.onFoot
       && renderer.xr.isPresenting && !delivery.houseVerified;
@@ -6604,8 +6660,8 @@ function updateVrUi() {
     }
   }
   if (delivery.startBtn?.visible) targets.push(delivery.startBtn.userData.body);
-  if (delivery.verifyOkPanel?.visible && delivery.verifyOkBtn) {
-    targets.push(delivery.verifyOkBtn.userData.body);
+  if (delivery.verifyOkPanel?.visible && delivery.verifyOkBtns) {
+    for (const btn of delivery.verifyOkBtns) targets.push(btn.userData.body);
   }
   const houseSite = delivery.sites?.house;
   if (delivery.stage === 'verify' && houseSite?.plaqueHit && houseSite.porchGroup?.visible) {
@@ -6630,33 +6686,8 @@ function updateVrUi() {
     const triggerEdge = trigger > 0.55 && !vr.prevTrigger[side];
     vr.prevTrigger[side] = trigger > 0.55;
     if (!hits.length) {
-      // Foolproof verify: point roughly at the house number (wide cone)
-      // and pull trigger / press A / squeeze — or just hold the point
-      // for a moment — and it counts as tapping the number.
-      if (delivery.stage === 'verify' && houseSite?.plaque) {
-        const plaqueWorld = houseSite.plaque.getWorldPosition(new THREE.Vector3());
-        const toPlaque = plaqueWorld.sub(vrRaycaster.ray.origin);
-        const dist = toPlaque.length();
-        const angle = vrRaycaster.ray.direction.angleTo(toPlaque.normalize());
-        const inCone = dist < 60 && angle < 0.65;
-        const ctrl = controllers[side] ?? {};
-        const squeezeEdge = (ctrl.squeeze ?? 0) > 0.55 && !vr.prevSqueezeUi[side];
-        vr.prevSqueezeUi[side] = (ctrl.squeeze ?? 0) > 0.55;
-        const primaryEdge = Boolean(ctrl.primary) && !vr.prevPrimaryUi[side];
-        vr.prevPrimaryUi[side] = Boolean(ctrl.primary);
-        if (inCone && (triggerEdge || squeezeEdge || primaryEdge)) {
-          tapHouseNumber();
-          vr.verifyDwellStart = 0;
-        } else if (inCone && side === 'right') {
-          if (!vr.verifyDwellStart) vr.verifyDwellStart = performance.now();
-          else if (performance.now() - vr.verifyDwellStart > 650) {
-            tapHouseNumber();
-            vr.verifyDwellStart = 0;
-          }
-        } else if (side === 'right') {
-          vr.verifyDwellStart = 0;
-        }
-      }
+      // Verification is deliberate now: tap the matching number on
+      // the puzzle panel. Pointing alone never verifies.
       continue;
     }
     const hit = hits[0];
@@ -6678,12 +6709,22 @@ function updateVrUi() {
       if (action) {
         hoverAction = action;
         if (triggerEdge) {
-          if (action === 'verify_ok') tapHouseNumber();
+          if (action === 'verify_choice') {
+            const value = hit.object.parent?.userData?.value;
+            if (value === delivery.sites.house.number) {
+              delivery.verifyWrong = null;
+              tapHouseNumber();
+            } else {
+              delivery.verifyWrong = value;
+              delivery.verifyOkSignature = '';
+              showToast(`✗ ${value} doesn't match — check the address again`, 'bad');
+            }
+          }
           else if (action === 'start_delivery') startDelivery();
           else if (action === 'accept_offer') acceptOffer();
           else if (action === 'decline_offer') declineOffer();
           else if (action === 'arm_verify') armVerify();
-          else if (action === 'tap_house_number') tapHouseNumber();
+          else if (action === 'tap_house_number') showToast('Now tap the matching number on the panel', 'warn');
           else if (action.startsWith('verify_choice:')) {
             delivery.verifyIndex = Number(action.split(':')[1]);
             confirmVerify();
@@ -6700,8 +6741,10 @@ function updateVrUi() {
     const hot = hoverAction === 'start_delivery';
     delivery.startBtn.scale.setScalar(hot ? 1.1 : 1);
   }
-  if (delivery.verifyOkBtn) {
-    delivery.verifyOkBtn.scale.setScalar(hoverAction === 'verify_ok' ? 1.1 : 1);
+  if (delivery.verifyOkBtns) {
+    for (const btn of delivery.verifyOkBtns) {
+      btn.scale.setScalar(hoverAction === 'verify_choice' ? 1.06 : 1);
+    }
   }
   if (tb) {
     for (const btn of [tb.accept, tb.decline, tb.verifyStart, ...tb.verify]) {
