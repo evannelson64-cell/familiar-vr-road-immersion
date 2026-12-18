@@ -1697,6 +1697,47 @@ function buildSolidGrid(meshes, bounds, step = 2) {
 }
 
 // ---------------------------------------------------------------------------
+// Yaw-only signs: planes that turn around the vertical axis to face you
+// like an owl's head — no pitch, no roll, no wobble with your head tilt.
+// (THREE.Sprite always faces the camera fully, including tilt.)
+// ---------------------------------------------------------------------------
+const yawSigns = [];
+function makeYawSign(tex) {
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, depthWrite: false, toneMapped: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  sign.userData.yawBillboard = true;
+  yawSigns.push(sign);
+  return sign;
+}
+const yawSignScratch = new THREE.Vector3();
+const yawCamScratch = new THREE.Vector3();
+const yawQuatScratch = new THREE.Quaternion();
+const yawFwdScratch = new THREE.Vector3();
+function updateYawSigns() {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(yawCamScratch);
+  for (let i = yawSigns.length - 1; i >= 0; i -= 1) {
+    const sign = yawSigns[i];
+    if (!sign.parent) { yawSigns.splice(i, 1); continue; }
+    if (!sign.visible) continue;
+    sign.getWorldPosition(yawSignScratch);
+    const desiredYaw = Math.atan2(
+      yawCamScratch.x - yawSignScratch.x,
+      yawCamScratch.z - yawSignScratch.z
+    );
+    sign.parent.getWorldQuaternion(yawQuatScratch);
+    yawFwdScratch.set(0, 0, 1).applyQuaternion(yawQuatScratch);
+    const parentYaw = Math.atan2(yawFwdScratch.x, yawFwdScratch.z);
+    sign.rotation.set(0, desiredYaw - parentYaw, 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Address pin
 // ---------------------------------------------------------------------------
 function labelSprite(text) {
@@ -1712,7 +1753,7 @@ function labelSprite(text) {
   g.fillText(text, 320, 82);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const sp = makeYawSign(tex);
   sp.scale.set(80, 20, 1);
   return sp;
 }
@@ -2916,10 +2957,7 @@ function makeSignSprite(main, sub, accent = '#35d6ff', width = 768, height = 256
       g.fillText(sub, w / 2, h * 0.76);
     }
   });
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: tex, transparent: true, depthWrite: false, toneMapped: false,
-  }));
-  return sprite;
+  return makeYawSign(tex);
 }
 
 function makeBagLabelTexture(number, spriteStyle = false) {
@@ -2984,9 +3022,7 @@ function createBagGroup(number) {
   label.rotation.y = Math.PI;
   group.add(label);
   const spriteTex = makeBagLabelTexture(number, true);
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: spriteTex, transparent: true, depthWrite: false, toneMapped: false,
-  }));
+  const sprite = makeYawSign(spriteTex);
   sprite.position.set(0, 0.74, 0);
   sprite.scale.set(0.62, 0.62, 1);
   group.add(sprite);
@@ -3785,11 +3821,24 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   orb.position.set(site.porch.x, site.porch.y + 2.15, site.porch.z);
   const plaque = makeSignSprite(String(site.number), site.street, accent, 512, 256);
   plaque.position.set(
-    site.porch.x + site.front.x * 0.12,
-    site.porch.y + 2.75,
-    site.porch.z + site.front.z * 0.12
+    site.porch.x + site.front.x * 1.5,
+    site.porch.y + 1.8,
+    site.porch.z + site.front.z * 1.5
   );
-  plaque.scale.set(4.4, 2.2, 1);
+  plaque.scale.set(5.4, 2.7, 1);
+  // Calm guide pillar over the number while verifying, so it is easy to
+  // find from the street without anything flashing.
+  const plaquePillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.35, 0.35, 11, 12, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: accent, transparent: true, opacity: 0.16, depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  plaquePillar.position.set(plaque.position.x, site.porch.y + 5.5, plaque.position.z);
+  plaquePillar.visible = false;
+  porch.add(plaquePillar);
+  site.plaquePillar = plaquePillar;
   porch.add(ring, post, orb, plaque);
   // Three square drop-off rectangles on the porch, same magnetic language
   // as the back seat: release a bag anywhere near a free one and it seats
@@ -3826,8 +3875,8 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   // Oversized invisible tap target around the house number: pointing
   // anywhere near the plaque counts, like the magnetic bag grab.
   const plaqueHit = new THREE.Mesh(
-    new THREE.BoxGeometry(3.6, 2.2, 0.8),
-    new THREE.MeshBasicMaterial({ visible: false })
+    new THREE.BoxGeometry(5.6, 3.2, 1.4),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
   );
   plaqueHit.position.copy(plaque.position);
   plaqueHit.rotation.y = Math.atan2(site.front.x, site.front.z);
@@ -4820,7 +4869,7 @@ function computeDeliveryPrompt() {
     };
   }
   if (delivery.stage === 'verify') {
-    const near = delivery.onFoot && dist2D(delivery.walker, house.porch) < 15;
+    const near = delivery.onFoot && dist2D(delivery.walker, house.porch) < 26;
     return {
       label: vr
         ? `Point at the glowing house number ${house.number} and pull the trigger to verify`
@@ -5136,7 +5185,7 @@ function deliveryInteract() {
   else if (action === 'verify_confirm') confirmVerify();
   else if (action === 'verify_tap') {
     const house = delivery.sites.house;
-    if (delivery.onFoot && dist2D(delivery.walker, house.porch) < 15) tapHouseNumber();
+    if (delivery.onFoot && dist2D(delivery.walker, house.porch) < 26) tapHouseNumber();
     else showToast(`Walk closer to the house, then tap number ${house.number}`, 'warn');
   }
   else if (action === 'exit_car') exitCarForDelivery();
@@ -5855,9 +5904,9 @@ function updateDelivery(dt) {
   if (delivery.parkingRing) {
     delivery.parkingRing.visible = ringOn;
     if (ringOn) {
-      const pulse = 1 + 0.05 * Math.sin(performance.now() * 0.005);
+      const pulse = 1 + 0.015 * Math.sin(performance.now() * 0.0016);
       delivery.parkingRing.scale.setScalar(pulse);
-      delivery.parkingRingMat.opacity = 0.7 + 0.3 * Math.sin(performance.now() * 0.005);
+      delivery.parkingRingMat.opacity = 0.85 + 0.07 * Math.sin(performance.now() * 0.0016);
     }
   }
   if (delivery.parkingSign) delivery.parkingSign.visible = ringOn;
@@ -5883,34 +5932,35 @@ function updateDelivery(dt) {
       delivery.beacon.visible = true;
       const gy = Number.isFinite(target.y) ? target.y : state.height.at(target.x, target.z);
       delivery.beacon.position.set(target.x, gy, target.z);
-      delivery.beaconRing.rotation.z += dt * 0.7;
-      const p = 1 + 0.07 * Math.sin(now * 0.004);
+      delivery.beaconRing.rotation.z += dt * 0.22;
+      const p = 1 + 0.02 * Math.sin(now * 0.0016);
       delivery.beaconRing.scale.setScalar(p);
-      if (delivery.beaconPillarMat) delivery.beaconPillarMat.opacity = 0.18 + 0.1 * Math.sin(now * 0.003);
+      if (delivery.beaconPillarMat) delivery.beaconPillarMat.opacity = 0.2 + 0.03 * Math.sin(now * 0.0016);
     } else {
       delivery.beacon.visible = false;
     }
   }
   if (delivery.houseGroup && delivery.houseGroup.visible) {
     const house = delivery.sites.house;
-    const pulse = 0.72 + 0.24 * Math.sin(now * 0.0035);
+    const pulse = 0.85 + 0.08 * Math.sin(now * 0.0016);
     if (house.lineMat) house.lineMat.opacity = delivery.delivered ? 0.9 : pulse;
-    if (house.groundMat) house.groundMat.opacity = delivery.delivered ? 0.2 : 0.1 + 0.06 * Math.sin(now * 0.0035);
+    if (house.groundMat) house.groundMat.opacity = delivery.delivered ? 0.2 : 0.13 + 0.02 * Math.sin(now * 0.0016);
     if (house.label) {
-      const s = 1 + 0.025 * Math.sin(now * 0.003);
+      const s = 1 + 0.008 * Math.sin(now * 0.0016);
       house.label.scale.set(11.5 * s, 3.85 * s, 1);
     }
     if (house.porchGroup && house.porchGroup.visible) {
       if (house.porchRing) {
-        house.porchRing.rotation.z += dt * 0.7;
-        const ps = 1 + 0.1 * Math.sin(now * 0.005);
+        house.porchRing.rotation.z += dt * 0.22;
+        const ps = 1 + 0.025 * Math.sin(now * 0.0016);
         house.porchRing.scale.setScalar(ps);
       }
       if (house.plaque) {
-        const verifying = delivery.stage === 'verify';
-        const amp = verifying ? 0.14 : 0.035;
-        const ps = 1 + amp * Math.sin(now * (verifying ? 0.009 : 0.0035));
-        house.plaque.scale.set(4.4 * ps, 2.2 * ps, 1);
+        const ps = 1 + 0.018 * Math.sin(now * 0.0016);
+        house.plaque.scale.set(5.4 * ps, 2.7 * ps, 1);
+      }
+      if (house.plaquePillar) {
+        house.plaquePillar.visible = delivery.stage === 'verify';
       }
       if (house.porchSlots) {
         const showSlots = delivery.houseVerified
@@ -6271,6 +6321,7 @@ function tick() {
   updateAiTraffic(trafficDt);
   updateDelivery(dt);
   updateVrUi();
+  updateYawSigns();
   if (state.mediumTrees) {
     if (state.mode === 'drive') {
       const focus = delivery.onFoot ? delivery.walker : car;
@@ -6449,12 +6500,23 @@ function updateVrUi() {
     vrRayMatrix.identity().extractRotation(ray.matrixWorld);
     vrRaycaster.ray.origin.setFromMatrixPosition(ray.matrixWorld);
     vrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(vrRayMatrix);
-    vrRaycaster.far = 4;
+    vrRaycaster.far = 45;
     const hits = vrRaycaster.intersectObjects(targets, false);
     const trigger = controllers[side]?.trigger ?? 0;
     const triggerEdge = trigger > 0.55 && !vr.prevTrigger[side];
     vr.prevTrigger[side] = trigger > 0.55;
-    if (!hits.length) continue;
+    if (!hits.length) {
+      // Magnetic cone: during verification, pulling the trigger while
+      // pointing roughly at the house number counts as tapping it.
+      if (triggerEdge && delivery.stage === 'verify' && houseSite?.plaque) {
+        const plaqueWorld = houseSite.plaque.getWorldPosition(new THREE.Vector3());
+        const toPlaque = plaqueWorld.sub(vrRaycaster.ray.origin);
+        const dist = toPlaque.length();
+        const angle = vrRaycaster.ray.direction.angleTo(toPlaque.normalize());
+        if (dist < 38 && angle < 0.42) tapHouseNumber();
+      }
+      continue;
+    }
     const hit = hits[0];
     if (line) {
       const pts = line.geometry.attributes.position;
@@ -6470,7 +6532,7 @@ function updateVrUi() {
         if (triggerEdge && btn.enabled) vrMenuAction(btn.id);
       }
     } else {
-      const action = hit.object.parent?.userData?.action;
+      const action = hit.object.userData?.action || hit.object.parent?.userData?.action;
       if (action) {
         hoverAction = action;
         if (triggerEdge) {

@@ -145,9 +145,11 @@ the current target.
    footprint geometry. Pull up anywhere near the house and slow down —
    arrival is forgiving, no exact ring to hit — and you step out into
    walking mode automatically. The tablet comes with you, floating at your
-   side: press **VERIFY** on it, then hunt for the glowing house number on
-   the house and tap it with a controller ray + trigger (oversized magnetic
-   target; `E`/`A` when close, panel choices as a fallback). The bags stay
+   side: press **VERIFY** on it, then tap the big eye-level house number
+   (calm guide pillar over it) with a controller ray + trigger — pointing
+   roughly at it counts, magnetic-cone style (`E`/`A` when close, panel
+   choices as a fallback). Signs turn to face you yaw-only, owl-head style,
+   with no tilt or wobble, and highlight animations pulse gently. The bags stay
    locked until the number matches the app.
 6. Walk to the back seat, grab the bags one at a time in any order, and
    release each near one of the three white square rectangles on the front
