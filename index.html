@@ -4148,6 +4148,15 @@ function setupDelivery() {
   delivery.tabletButtons = {
     accept: acceptBtn, decline: declineBtn, verify: verifyBtns, verifyStart: verifyStartBtn,
   };
+  // Big START DELIVERY button on the dash in VR, so a shift can begin
+  // entirely in-headset without touching web mode first.
+  const startBtn = makePopButton('▶ START DELIVERY', 0x16a34a, 0.32, 0.075);
+  startBtn.position.set(0.03, 0.86, -0.72);
+  startBtn.rotation.x = -0.3;
+  startBtn.userData.action = 'start_delivery';
+  startBtn.visible = false;
+  cockpit.add(startBtn);
+  delivery.startBtn = startBtn;
   phone.position.set(0.03, 1.08, -0.72);
   phone.rotation.x = -0.3;
   phone.visible = false;
@@ -5782,6 +5791,10 @@ dlvVerifyBtns.forEach((btn, i) => {
 function updateDelivery(dt) {
   if (!delivery.active) {
     if (delivery.phone) delivery.phone.visible = false;
+    if (delivery.startBtn) {
+      delivery.startBtn.visible = renderer.xr.isPresenting && !delivery.onFoot
+        && state.mode === 'drive';
+    }
     for (let n = 1; n <= 3; n += 1) {
       if (delivery.vrSeatBags[n]) delivery.vrSeatBags[n].visible = false;
     }
@@ -5791,6 +5804,7 @@ function updateDelivery(dt) {
     for (const slot of delivery.seatSlots) slot.group.visible = false;
     return;
   }
+  if (delivery.startBtn) delivery.startBtn.visible = false;
   // Offer countdown on the phone; expiry brings a different offer.
   if (delivery.stage === 'offer' && delivery.offerExpiresAt
     && performance.now() >= delivery.offerExpiresAt) {
@@ -5963,8 +5977,8 @@ function updateDelivery(dt) {
         house.plaquePillar.visible = delivery.stage === 'verify';
       }
       if (house.porchSlots) {
-        const showSlots = delivery.houseVerified
-          && ['unload', 'to_porch', 'done'].includes(delivery.stage);
+        const showSlots = ['to_customer', 'verify', 'unload', 'to_porch', 'done']
+          .includes(delivery.stage);
         let nearestFreePorch = null;
         if (delivery.pickedBag && delivery.stage === 'to_porch') {
           let bestD = Infinity;
@@ -6351,8 +6365,9 @@ let vrMenu = null;
 let vrMenuCanvas = null;
 let vrMenuTex = null;
 let vrMenuSignature = '';
+let vrMenuHint = null;
 const VR_MENU_W = 640;
-const VR_MENU_H = 980;
+const VR_MENU_H = 1045;
 const VR_MENU_HEADER = 92;
 const VR_MENU_ROW = 63;
 
@@ -6370,6 +6385,7 @@ function vrMenuButtons() {
     { id: 'exitCar', label: 'Exit car', enabled: delivery.active && !delivery.onFoot && delivery.stage !== 'done' && delivery.stage !== 'offer' },
     { id: 'getInCar', label: 'Get in car', enabled: delivery.active && delivery.onFoot },
     { id: 'accept', label: 'Accept offer', enabled: delivery.stage === 'offer' },
+    { id: 'verify', label: 'Verify house number', enabled: delivery.stage === 'verify' },
     { id: 'decline', label: 'Decline offer', enabled: delivery.stage === 'offer' },
     { id: 'newOrder', label: 'New order', enabled: delivery.stage === 'done' },
     { id: 'close', label: 'Close menu ✕', enabled: true },
@@ -6424,6 +6440,27 @@ function setupVrMenu() {
   vrMenu.renderOrder = 998;
   vrMenu.visible = false;
   rig.add(vrMenu);
+  // Small always-on hint so the menu is discoverable in-headset.
+  const hintCanvas = document.createElement('canvas');
+  hintCanvas.width = 640; hintCanvas.height = 96;
+  const hg = hintCanvas.getContext('2d');
+  hg.fillStyle = 'rgba(7,14,22,0.78)';
+  hg.beginPath(); hg.roundRect(4, 4, 632, 88, 24); hg.fill();
+  hg.strokeStyle = 'rgba(127,212,255,0.55)'; hg.lineWidth = 4; hg.stroke();
+  hg.fillStyle = '#cfe9ff';
+  hg.font = '700 40px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  hg.textAlign = 'center'; hg.textBaseline = 'middle';
+  hg.fillText('☰ Click thumbstick for menu', 320, 50);
+  const hintTex = new THREE.CanvasTexture(hintCanvas);
+  hintTex.colorSpace = THREE.SRGBColorSpace;
+  vrMenuHint = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.34, 0.051),
+    new THREE.MeshBasicMaterial({ map: hintTex, transparent: true, depthTest: false, toneMapped: false })
+  );
+  vrMenuHint.position.set(-0.42, 0.78, -0.95);
+  vrMenuHint.rotation.y = 0.42;
+  vrMenuHint.renderOrder = 997;
+  rig.add(vrMenuHint);
   drawVrMenu();
 }
 
@@ -6444,6 +6481,7 @@ function vrMenuAction(id) {
     case 'exitCar': exitCarForDelivery(); break;
     case 'getInCar': enterCarForDelivery(); break;
     case 'accept': acceptOffer(); break;
+    case 'verify': armVerify(); vr.menuOpen = false; break;
     case 'decline': declineOffer(); break;
     case 'newOrder': startDelivery(); break;
     case 'close': vr.menuOpen = false; break;
@@ -6459,6 +6497,7 @@ const vrRayMatrix = new THREE.Matrix4();
 function updateVrUi() {
   if (!renderer.xr.isPresenting) {
     if (vrMenu) vrMenu.visible = false;
+    if (vrMenuHint) vrMenuHint.visible = false;
     return;
   }
   setupVrMenu();
@@ -6472,6 +6511,7 @@ function updateVrUi() {
   }
   vr.prevStickClick = stickClick;
   vrMenu.visible = vr.menuOpen;
+  if (vrMenuHint) vrMenuHint.visible = !vr.menuOpen;
   if (vr.menuOpen) drawVrMenu();
 
   // Ray targets: menu panel + tablet pop-out buttons.
@@ -6483,6 +6523,7 @@ function updateVrUi() {
       if (btn?.visible && btn.userData.body) targets.push(btn.userData.body);
     }
   }
+  if (delivery.startBtn?.visible) targets.push(delivery.startBtn.userData.body);
   const houseSite = delivery.sites?.house;
   if (delivery.stage === 'verify' && houseSite?.plaqueHit && houseSite.porchGroup?.visible) {
     targets.push(houseSite.plaqueHit);
@@ -6496,7 +6537,7 @@ function updateVrUi() {
       if (line) line.visible = false;
       continue;
     }
-    if (line) line.visible = vr.menuOpen || delivery.stage === 'offer' || delivery.stage === 'verify';
+    if (line) line.visible = vr.menuOpen || delivery.stage === 'offer' || delivery.stage === 'verify' || Boolean(delivery.startBtn?.visible);
     vrRayMatrix.identity().extractRotation(ray.matrixWorld);
     vrRaycaster.ray.origin.setFromMatrixPosition(ray.matrixWorld);
     vrRaycaster.ray.direction.set(0, 0, -1).applyMatrix4(vrRayMatrix);
@@ -6536,7 +6577,8 @@ function updateVrUi() {
       if (action) {
         hoverAction = action;
         if (triggerEdge) {
-          if (action === 'accept_offer') acceptOffer();
+          if (action === 'start_delivery') startDelivery();
+          else if (action === 'accept_offer') acceptOffer();
           else if (action === 'decline_offer') declineOffer();
           else if (action === 'arm_verify') armVerify();
           else if (action === 'tap_house_number') tapHouseNumber();
@@ -6551,6 +6593,10 @@ function updateVrUi() {
   if (vr.menuHover !== hoverMenuId) {
     vr.menuHover = hoverMenuId;
     if (vr.menuOpen) drawVrMenu();
+  }
+  if (delivery.startBtn) {
+    const hot = hoverAction === 'start_delivery';
+    delivery.startBtn.scale.setScalar(hot ? 1.1 : 1);
   }
   if (tb) {
     for (const btn of [tb.accept, tb.decline, tb.verifyStart, ...tb.verify]) {
