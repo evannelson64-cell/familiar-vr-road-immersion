@@ -3860,27 +3860,46 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   site.porchSlots = [-0.62, 0, 0.62].map((offset) => {
     const x = site.porch.x + sideVec.x * offset + site.front.x * 0.18;
     const z = site.porch.z + sideVec.z * offset + site.front.z * 0.18;
-    const y = state.height.at(x, z) + 0.07;
+    // Always above ground: sample terrain at the square's corners too
+    // and sit proud of the highest point, so slopes/porch geometry can
+    // never bury the rectangle.
+    const y = Math.max(
+      state.height.at(x, z),
+      state.height.at(x - 0.25, z - 0.25), state.height.at(x + 0.25, z - 0.25),
+      state.height.at(x - 0.25, z + 0.25), state.height.at(x + 0.25, z + 0.25),
+      site.porch.y,
+    ) + 0.16;
     const slotGroup = new THREE.Group();
     slotGroup.position.set(x, y, z);
     slotGroup.rotation.y = Math.atan2(site.front.x, site.front.z);
     const fillMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false,
+      color: 0xffffff, transparent: true, opacity: 0.22, side: THREE.DoubleSide,
+      depthWrite: false, depthTest: false,
     });
-    const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.38), fillMat);
+    const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.44), fillMat);
+    fill.renderOrder = 60;
     fill.rotation.x = -Math.PI / 2;
     slotGroup.add(fill);
     const edgeMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
+      color: 0xffffff, transparent: true, opacity: 0.95, side: THREE.DoubleSide,
+      depthWrite: false, depthTest: false,
     });
     const mkEdge = (w, d, ex, ez) => {
       const edge = new THREE.Mesh(new THREE.PlaneGeometry(w, d), edgeMat);
       edge.rotation.x = -Math.PI / 2;
       edge.position.set(ex, 0.004, ez);
+      edge.renderOrder = 61;
       slotGroup.add(edge);
     };
-    mkEdge(0.4, 0.025, 0, -0.195); mkEdge(0.4, 0.025, 0, 0.195);
-    mkEdge(0.025, 0.4, -0.195, 0); mkEdge(0.025, 0.4, 0.195, 0);
+    mkEdge(0.46, 0.04, 0, -0.22); mkEdge(0.46, 0.04, 0, 0.22);
+    mkEdge(0.04, 0.46, -0.22, 0); mkEdge(0.04, 0.46, 0.22, 0);
+    // Glowing corner posts so the square reads from any angle/height.
+    for (const [cx, cz] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.42, 6), edgeMat);
+      post.position.set(cx, 0.21, cz);
+      post.renderOrder = 61;
+      slotGroup.add(post);
+    }
     slotGroup.visible = false;
     porch.add(slotGroup);
     return { x, y, z, group: slotGroup, fillMat, edgeMat, bag: null };
@@ -4341,7 +4360,7 @@ function currentTargetInfo() {
 // (CC0, kayquer Low Poly City Kit via CDN), scaled/oriented onto its real
 // footprint. Every other house keeps the existing geometry untouched.
 // If the CDN is unreachable, nothing changes — the map house remains.
-const HERO_HOUSE_URL = 'https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@main/models/residencial/casa_media.glb';
+const HERO_HOUSE_URL = 'https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@main/models/residencial/casa_sobrado.glb';
 function loadHeroHouse() {
   if (delivery.heroHouse || delivery.heroHouseLoading) return;
   delivery.heroHouseLoading = true;
@@ -4353,15 +4372,53 @@ function loadHeroHouse() {
     model.visible = false;
     world.add(model);
     delivery.heroHouse = model;
+    delivery.heroDress = buildHeroDressing();
+    world.add(delivery.heroDress);
     placeHeroHouse();
   }, undefined, () => { delivery.heroHouseLoading = false; });
+}
+
+// Warm dressing in model-tile units: glowing windows, porch light,
+// path and bushes. Cheap geometry, big perceived quality in-headset.
+function buildHeroDressing() {
+  const group = new THREE.Group();
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, toneMapped: false });
+  const trimMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const bushMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 1 });
+  const pathMat = new THREE.MeshStandardMaterial({ color: 0xb8b0a4, roughness: 1 });
+  for (const [x, y] of [[-0.55, 0.42], [0.55, 0.42], [-0.55, 0.95], [0.55, 0.95], [0, 0.95]]) {
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.36), glowMat);
+    win.position.set(x, y, 0.962);
+    group.add(win);
+    const frame = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.4), trimMat);
+    frame.position.set(x, y, 0.958);
+    group.add(frame);
+  }
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), glowMat);
+  lamp.position.set(0.28, 0.62, 0.99);
+  group.add(lamp);
+  const path = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 1.5), pathMat);
+  path.position.set(0, 0.015, 1.65);
+  group.add(path);
+  for (const x of [-0.8, -0.45, 0.45, 0.8]) {
+    const bush = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), bushMat);
+    bush.position.set(x, 0.13, 1.02);
+    bush.scale.y = 0.75;
+    group.add(bush);
+  }
+  group.visible = false;
+  return group;
 }
 
 function placeHeroHouse() {
   const model = delivery.heroHouse;
   const house = delivery.sites?.house;
   if (!model || !house) return;
-  if (!delivery.active) { model.visible = false; return; }
+  if (!delivery.active) {
+    model.visible = false;
+    if (delivery.heroDress) delivery.heroDress.visible = false;
+    return;
+  }
   // Model is a 1.9 x 1.04 x 1.9 tile with origin at ground centre.
   const w = (house.width || 10) * 1.04;
   const d = (house.depth || 9) * 1.04;
@@ -4373,6 +4430,12 @@ function placeHeroHouse() {
   const groundY = Math.min(house.center.y, house.porch?.y ?? house.center.y);
   model.position.set(house.center.x, groundY - 0.05, house.center.z);
   model.visible = true;
+  if (delivery.heroDress) {
+    delivery.heroDress.scale.copy(model.scale);
+    delivery.heroDress.rotation.copy(model.rotation);
+    delivery.heroDress.position.copy(model.position);
+    delivery.heroDress.visible = true;
+  }
 }
 
 function setDeliverySiteVisibility() {

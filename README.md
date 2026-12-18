@@ -617,9 +617,15 @@ distractors) — tap the matching number to unlock the bags. Pointing at
 the house alone never verifies, so it cannot happen by accident.
 
 
-Only the delivery house gets a nicer low-poly model (CC0 casa_media from
+Only the delivery house gets a nicer low-poly model (CC0 casa_sobrado (two-storey) from
 kayquer's Low Poly City Kit, loaded from CDN, scaled/oriented onto the
 real footprint; all other geometry untouched, map house remains if the
 CDN is unreachable). Grabbed bags use real pendulum physics: a verlet
 point mass on a 0.42 m string pinned at the grip, driven by gravity and
 hand acceleration — a weight dangling from your fingers, no sine waves.
+
+
+The hero house wears warm glowing windows, a porch lamp, path and bushes.
+Porch drop-off rectangles sit proud of the highest terrain corner, render
+through geometry, and have glowing corner posts, so they are always
+visible above ground.
