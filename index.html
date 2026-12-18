@@ -4034,6 +4034,7 @@ function setupDelivery() {
 
   buildKioskVisual(kiosk);
   buildHouseVisual(house, delivery.accent);
+  loadHeroHouse();
   buildDeliveryBeacon();
   if (deliveryPanel) {
     deliveryPanel.style.setProperty('--dlv-accent', delivery.accent);
@@ -4336,12 +4337,51 @@ function currentTargetInfo() {
   }
 }
 
+// Sneaky upgrade: only the delivery house gets a nicer low-poly model
+// (CC0, kayquer Low Poly City Kit via CDN), scaled/oriented onto its real
+// footprint. Every other house keeps the existing geometry untouched.
+// If the CDN is unreachable, nothing changes — the map house remains.
+const HERO_HOUSE_URL = 'https://cdn.jsdelivr.net/gh/kayquer/kit-cidade-lowpoly@main/models/residencial/casa_media.glb';
+function loadHeroHouse() {
+  if (delivery.heroHouse || delivery.heroHouseLoading) return;
+  delivery.heroHouseLoading = true;
+  new GLTFLoader().load(HERO_HOUSE_URL, (gltf) => {
+    const model = gltf.scene;
+    model.traverse((node) => {
+      if (node.isMesh) { node.castShadow = false; node.receiveShadow = false; }
+    });
+    model.visible = false;
+    world.add(model);
+    delivery.heroHouse = model;
+    placeHeroHouse();
+  }, undefined, () => { delivery.heroHouseLoading = false; });
+}
+
+function placeHeroHouse() {
+  const model = delivery.heroHouse;
+  const house = delivery.sites?.house;
+  if (!model || !house) return;
+  if (!delivery.active) { model.visible = false; return; }
+  // Model is a 1.9 x 1.04 x 1.9 tile with origin at ground centre.
+  const w = (house.width || 10) * 1.04;
+  const d = (house.depth || 9) * 1.04;
+  const front = house.front || { x: 0, z: 1 };
+  // Footprint axes may not align with front; scale in model space then
+  // yaw the front (+Z) toward the street.
+  model.scale.set(w / 1.9, Math.max(w, d) / 1.9, d / 1.9);
+  model.rotation.set(0, Math.atan2(front.x, front.z), 0);
+  const groundY = Math.min(house.center.y, house.porch?.y ?? house.center.y);
+  model.position.set(house.center.x, groundY - 0.05, house.center.z);
+  model.visible = true;
+}
+
 function setDeliverySiteVisibility() {
   if (!delivery.sites) return;
   const { kiosk, house } = delivery.sites;
   const active = delivery.active;
   if (delivery.kiosk) delivery.kiosk.visible = true;
   if (house.group) house.group.visible = active;
+  placeHeroHouse();
   if (house.porchGroup) house.porchGroup.visible = active && !delivery.delivered;
   const target = currentTargetInfo();
   if (delivery.beacon) delivery.beacon.visible = active && Boolean(target);
@@ -4836,28 +4876,38 @@ function attachCarriedBag(opts = {}) {
       || vr.grips.find((g) => g.visible) || vr.grips[0];
   }
   if (grip) {
-    grip.add(bag);
+    world.add(bag);
     delivery.grabGrip = grip;
     delivery.grabHand = opts.hand || grip.userData.handedness || 'right';
-    // Magnetic handle snap: the bag hangs from its handle in your grip.
-    bag.position.set(0, -0.52, 0.03);
-    bag.rotation.set(0.12, 0, 0);
-    // Pendulum state: a little kick on grab, then it swings and settles.
-    delivery.bagSwing = {
-      x: 0.18, z: 0.06, vx: 0.9, vz: 0.25,
-      prevPos: null, prevVel: null,
+    // Real pendulum: a point mass (the bag's weight) on a string of
+    // length L pinned at the grip — like a weight held between thumb
+    // and forefinger. Verlet integration + distance constraint; gravity
+    // and anchor acceleration produce all the swing. No sine waves.
+    const anchor = grip.getWorldPosition(new THREE.Vector3());
+    world.worldToLocal(anchor);
+    const L = 0.42;
+    const pos = anchor.clone(); pos.y -= L; pos.z += 0.06;
+    delivery.bagPendulum = {
+      L, pos, prev: pos.clone().add(new THREE.Vector3(0.012, 0, 0.02)),
     };
     bag.scale.setScalar(1);
     bag.visible = true;
+    updateBagSwing(0.016);
     return;
   }
   delivery.grabGrip = null;
   delivery.grabHand = null;
-  camera.add(bag);
-  bag.position.set(0.27, -0.32, -0.66);
-  bag.rotation.set(-0.22, -0.4, 0.1);
-  bag.scale.setScalar(0.95);
+  world.add(bag);
+  const w = delivery.walker;
+  const anchor = new THREE.Vector3(
+    w.x - Math.sin(w.yaw) * 0.55, (w.y || 0) + 1.25, w.z - Math.cos(w.yaw) * 0.55);
+  const pos = anchor.clone(); pos.y -= 0.42; pos.z += 0.06;
+  delivery.bagPendulum = {
+    L: 0.42, pos, prev: pos.clone().add(new THREE.Vector3(0.012, 0, 0.02)),
+  };
+  bag.scale.setScalar(1);
   bag.visible = true;
+  updateBagSwing(0.016);
 }
 
 function hideCarriedBags() {
@@ -5376,38 +5426,44 @@ function beginVerify() {
   updateDeliveryUI(true);
 }
 
-// Simple pendulum physics for a grabbed bag: damped spring driven by
-// hand acceleration, so the bag lags, swings a little, and settles —
-// real-ish without a physics engine.
+// Weight-on-a-string pendulum for a grabbed bag. The mass is simulated
+// in world (map) coordinates with verlet integration: gravity pulls it
+// down, the string constraint pins it L metres from the moving grip.
+// Walk, stop, turn, shake your hand — the bag responds like a real
+// weight dangling from your fingers, and settles hanging straight down.
 function updateBagSwing(dt) {
   const bag = delivery.pickedBag
     ? delivery.carriedGroups[delivery.pickedBag.number] : null;
-  if (!bag || !delivery.grabGrip || !delivery.bagSwing || dt <= 0) return;
-  const sw = delivery.bagSwing;
-  const pos = delivery.grabGrip.getWorldPosition(new THREE.Vector3());
-  let accelX = 0; let accelZ = 0;
-  if (sw.prevPos && sw.prevVel) {
-    const vel = pos.clone().sub(sw.prevPos).divideScalar(dt);
-    const accel = vel.sub(sw.prevVel).divideScalar(dt);
-    // Express hand acceleration in grip space (forward / sideways).
-    const inv = delivery.grabGrip.getWorldQuaternion(new THREE.Quaternion()).invert();
-    accel.applyQuaternion(inv);
-    accelX = THREE.MathUtils.clamp(accel.z, -18, 18);
-    accelZ = THREE.MathUtils.clamp(accel.x, -18, 18);
-    sw.prevVel = pos.clone().sub(sw.prevPos).divideScalar(dt);
+  const pend = delivery.bagPendulum;
+  if (!bag || !pend || dt <= 0) return;
+  let anchor;
+  if (delivery.grabGrip) {
+    anchor = delivery.grabGrip.getWorldPosition(new THREE.Vector3());
+    world.worldToLocal(anchor);
   } else {
-    sw.prevVel = new THREE.Vector3();
+    const w = delivery.walker;
+    anchor = new THREE.Vector3(
+      w.x - Math.sin(w.yaw) * 0.55, (w.y || 0) + 1.25, w.z - Math.cos(w.yaw) * 0.55);
   }
-  sw.prevPos = pos;
-  const gOverL = 9.8 / 0.45; // pendulum length ~ handle to bag centre
-  const damping = 1.15;
   const step = Math.min(dt, 0.033);
-  sw.vx += (-gOverL * Math.sin(sw.x) - damping * sw.vx + accelX * 0.55) * step;
-  sw.vz += (-gOverL * Math.sin(sw.z) - damping * sw.vz - accelZ * 0.55) * step;
-  sw.x = THREE.MathUtils.clamp(sw.x + sw.vx * step, -0.55, 0.55);
-  sw.z = THREE.MathUtils.clamp(sw.z + sw.vz * step, -0.55, 0.55);
-  bag.rotation.x = 0.12 + sw.x;
-  bag.rotation.z = sw.z;
+  const sub = 2;
+  const h = step / sub;
+  for (let i = 0; i < sub; i += 1) {
+    const vel = pend.pos.clone().sub(pend.prev).multiplyScalar(1 - 0.85 * h);
+    pend.prev.copy(pend.pos);
+    pend.pos.add(vel);
+    pend.pos.y -= 9.8 * h * h; // gravity
+    // String constraint: mass stays exactly L from the grip.
+    for (let k = 0; k < 3; k += 1) {
+      const delta = pend.pos.clone().sub(anchor);
+      const dist = delta.length() || 0.0001;
+      pend.pos.copy(anchor).add(delta.multiplyScalar(pend.L / dist));
+    }
+  }
+  // Orient the bag along the string: handle at the grip, weight below.
+  const up = anchor.clone().sub(pend.pos).normalize();
+  bag.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+  bag.position.copy(pend.pos).add(up.clone().multiplyScalar(-0.28));
 }
 
 function drawVerifyOkPanel() {
