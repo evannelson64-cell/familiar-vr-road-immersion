@@ -652,3 +652,14 @@ tablet is the only delivery UI in VR.
 Completing a delivery fires a double confetti cannon at the porch, banks
 the payout into a persistent 🏦 BANK total (localStorage, counts up on
 the tablet), and shows an exaggerated money celebration message.
+
+
+Order-completion detection is hardened: releasing a verified bag near any
+free pad (5.5 m) or the porch (8 m) always snaps it onto a pad, and a
+per-frame safety net finishes the order (confetti + bank) whenever all
+three bags are counted on the porch.
+
+
+Celebration is now 5x confetti (1,200 pieces per volley, shared
+geometry/materials) plus 320 green $100 bills fluttering down, a big
+joke banner over the porch, and 28 rotating canned money jokes.
