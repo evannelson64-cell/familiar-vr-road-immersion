@@ -669,3 +669,8 @@ Confetti now spreads over a ~12 m area (bills over 14 m) instead of one
 dense point. The joke banner shows a big green +$ payout and bank total,
 and 90 gold coins burst around the porch then vacuum into a floating
 piggy bank.
+
+
+The tinted windshield glass is removed from the cabin, the sky and
+lighting are brighter, and all three drop-off pads share one perfectly
+level height.
