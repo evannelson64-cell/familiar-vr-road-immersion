@@ -2622,8 +2622,18 @@ function updateCar(dt) {
   const hb = state.height.at(car.x - fx * halfL, car.z - fz * halfL);
   const hr = state.height.at(car.x + rx * halfW, car.z + rz * halfW);
   const hl = state.height.at(car.x - rx * halfW, car.z - rz * halfW);
-  const pitch = Math.atan2(hb - hf, halfL * 2);
-  const roll = Math.atan2(hl - hr, halfW * 2);
+  let pitch = Math.atan2(hb - hf, halfL * 2);
+  let roll = Math.atan2(hl - hr, halfW * 2);
+  // Parked = level. Terrain pitch/roll is clamped while driving and
+  // eases to perfectly flat when stopped or on foot, so the parked car
+  // never looks crashed/tilted at drop-off.
+  const parked = delivery.onFoot || Math.abs(car.speed) < 0.3;
+  pitch = parked ? 0 : THREE.MathUtils.clamp(pitch, -0.06, 0.06);
+  roll = parked ? 0 : THREE.MathUtils.clamp(roll, -0.06, 0.06);
+  const blend = Math.min(1, dt * 3);
+  car._pitch = (car._pitch ?? pitch) + (pitch - (car._pitch ?? pitch)) * blend;
+  car._roll = (car._roll ?? roll) + (roll - (car._roll ?? roll)) * blend;
+  pitch = car._pitch; roll = car._roll;
 
   // No separate hill scrub: the gravity term above already resists uphill
   // travel, and fighting the engine with an extra scrub is what made the car
@@ -4160,6 +4170,32 @@ function setupDelivery() {
   startBtn.visible = false;
   cockpit.add(startBtn);
   delivery.startBtn = startBtn;
+  // Address verification context window: pops up on foot at the house,
+  // big OK button tapped like Accept. Bags stay locked until OK.
+  const okCanvas = document.createElement('canvas');
+  okCanvas.width = 768; okCanvas.height = 420;
+  const okTex = new THREE.CanvasTexture(okCanvas);
+  okTex.colorSpace = THREE.SRGBColorSpace;
+  const okPanel = new THREE.Group();
+  const okScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.52, 0.284),
+    new THREE.MeshBasicMaterial({ map: okTex, transparent: true, depthTest: false, toneMapped: false })
+  );
+  okScreen.renderOrder = 999;
+  okPanel.add(okScreen);
+  const okBtn = makePopButton('✓ ADDRESS OK', 0x16a34a, 0.3, 0.075);
+  okBtn.position.set(0, -0.22, 0.01);
+  okBtn.userData.action = 'verify_ok';
+  okPanel.add(okBtn);
+  okPanel.position.set(0, 1.28, -1.05);
+  okPanel.rotation.x = -0.08;
+  okPanel.visible = false;
+  rig.add(okPanel);
+  delivery.verifyOkPanel = okPanel;
+  delivery.verifyOkBtn = okBtn;
+  delivery.verifyOkCanvas = okCanvas;
+  delivery.verifyOkTex = okTex;
+  delivery.verifyOkSignature = '';
   phone.position.set(0.03, 1.08, -0.72);
   phone.rotation.x = -0.3;
   phone.visible = false;
@@ -4421,7 +4457,7 @@ function updateDesktopWalking(dt) {
   if (keys.has('ArrowLeft')) turn += 1;
   if (keys.has('ArrowRight')) turn -= 1;
   if (turn) delivery.walker.yaw += turn * 1.9 * dt;
-  if (fwd || strafe) moveWalker(fwd, strafe, 3.3, dt);
+  if (fwd || strafe) moveWalker(fwd, strafe, 5.94, dt); // 1.8x walk speed
   if (!Number.isFinite(delivery.walker.y)) delivery.walker.y = 0;
 }
 
@@ -4474,7 +4510,7 @@ function updateVrWalking(dt) {
   const lx = controllers.left.stickX; const ly = controllers.left.stickY;
   const fwd = Math.abs(ly) > 0.15 ? -ly : 0;
   const strafe = Math.abs(lx) > 0.15 ? lx : 0;
-  if (fwd || strafe) moveWalker(fwd, strafe, 2.8, dt);
+  if (fwd || strafe) moveWalker(fwd, strafe, 5.04, dt); // 1.8x walk speed
   const rx = controllers.right.stickX;
   if (delivery.stage === 'verify') {
     if (Math.abs(rx) > 0.6 && !vr.verifyStickPrev) cycleVerify(rx > 0 ? 1 : -1);
@@ -5103,6 +5139,10 @@ function takeDeliveryBagFromTrunk() {
 
 function completeDelivery() {
   if (!delivery.order || !delivery.sites) return;
+  if (!delivery.houseVerified) {
+    showToast(`🔒 Verify the address first — tap house number ${delivery.sites.house.number}, then OK`, 'warn');
+    return;
+  }
   const bag = delivery.pickedBag;
   if (!bag || !orderMatchesBag(bag)) {
     showToast('Grab one of the order bags from the back seat first', 'bad');
@@ -5328,6 +5368,36 @@ function beginVerify() {
   updateDeliveryUI(true);
 }
 
+function drawVerifyOkPanel() {
+  const canvas = delivery.verifyOkCanvas;
+  if (!canvas || !delivery.order) return;
+  const house = delivery.sites.house;
+  const signature = `${delivery.order.address}|${house.number}`;
+  if (signature === delivery.verifyOkSignature) return;
+  delivery.verifyOkSignature = signature;
+  const g = canvas.getContext('2d');
+  const W = canvas.width; const H = canvas.height;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(7,14,22,0.94)';
+  g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 30); g.fill();
+  g.strokeStyle = '#ffb347'; g.lineWidth = 6; g.stroke();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#ffb347';
+  g.font = '800 40px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.fillText('🔒 VERIFY ADDRESS', W / 2, 62);
+  g.fillStyle = '#eef3f8';
+  g.font = '700 44px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.fillText(delivery.order.address, W / 2, 140);
+  g.fillStyle = '#9fb0c3';
+  g.font = '600 34px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.fillText(`House number on the house: ${house.number}`, W / 2, 212);
+  g.fillText('Matches? Tap ADDRESS OK below.', W / 2, 272);
+  g.fillStyle = '#ffe1b3';
+  g.font = '700 32px -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif';
+  g.fillText('Bags unlock after verification', W / 2, 340);
+  delivery.verifyOkTex.needsUpdate = true;
+}
+
 // The fun part: hunt for the number on the house and tap it. The tap
 // target is oversized and magnetic — pointing anywhere near the plaque
 // counts, same forgiveness as the bag grab.
@@ -5338,7 +5408,7 @@ function tapHouseNumber() {
   delivery.verifyArmed = false;
   delivery.verifyChoices = [];
   delivery.stage = delivery.onFoot ? 'unload' : 'to_customer';
-  showToast(`✓ ${house.number} matches the app — verified! Grab a bag from the back seat`, 'good');
+  showToast(`✓ Address verified — you're good to drop the bags off! Grab one from the back seat`, 'good');
   recomputeRoute(true);
   setDeliverySiteVisibility();
   updateDeliveryUI(true);
@@ -5794,6 +5864,7 @@ dlvVerifyBtns.forEach((btn, i) => {
 function updateDelivery(dt) {
   if (!delivery.active) {
     if (delivery.phone) delivery.phone.visible = false;
+    if (delivery.verifyOkPanel) delivery.verifyOkPanel.visible = false;
     if (delivery.startBtn) {
       delivery.startBtn.visible = renderer.xr.isPresenting && !delivery.onFoot
         && state.mode === 'drive';
@@ -5808,6 +5879,12 @@ function updateDelivery(dt) {
     return;
   }
   if (delivery.startBtn) delivery.startBtn.visible = false;
+  if (delivery.verifyOkPanel) {
+    const showOk = delivery.stage === 'verify' && delivery.onFoot
+      && renderer.xr.isPresenting && !delivery.houseVerified;
+    delivery.verifyOkPanel.visible = showOk;
+    if (showOk) drawVerifyOkPanel();
+  }
   // Offer countdown on the phone; expiry brings a different offer.
   if (delivery.stage === 'offer' && delivery.offerExpiresAt
     && performance.now() >= delivery.offerExpiresAt) {
@@ -6527,6 +6604,9 @@ function updateVrUi() {
     }
   }
   if (delivery.startBtn?.visible) targets.push(delivery.startBtn.userData.body);
+  if (delivery.verifyOkPanel?.visible && delivery.verifyOkBtn) {
+    targets.push(delivery.verifyOkBtn.userData.body);
+  }
   const houseSite = delivery.sites?.house;
   if (delivery.stage === 'verify' && houseSite?.plaqueHit && houseSite.porchGroup?.visible) {
     targets.push(houseSite.plaqueHit);
@@ -6598,7 +6678,8 @@ function updateVrUi() {
       if (action) {
         hoverAction = action;
         if (triggerEdge) {
-          if (action === 'start_delivery') startDelivery();
+          if (action === 'verify_ok') tapHouseNumber();
+          else if (action === 'start_delivery') startDelivery();
           else if (action === 'accept_offer') acceptOffer();
           else if (action === 'decline_offer') declineOffer();
           else if (action === 'arm_verify') armVerify();
@@ -6618,6 +6699,9 @@ function updateVrUi() {
   if (delivery.startBtn) {
     const hot = hoverAction === 'start_delivery';
     delivery.startBtn.scale.setScalar(hot ? 1.1 : 1);
+  }
+  if (delivery.verifyOkBtn) {
+    delivery.verifyOkBtn.scale.setScalar(hoverAction === 'verify_ok' ? 1.1 : 1);
   }
   if (tb) {
     for (const btn of [tb.accept, tb.decline, tb.verifyStart, ...tb.verify]) {
