@@ -641,3 +641,9 @@ Hero house is now the CC0 Modern Two-Story House (18.5k tris, textured,
 Mint CDN) with its verified front-door/garage face (+Z) yawed toward the
 road/driveway, plus porch lamp, path, driveway and bushes. Stacked on
 the wind-resistance + magnetic-pads changes.
+
+
+Porch pads float about 1.5 ft above ground. The address sign is a small
+plaque on the house (no giant floating sign/pillar); verification puzzle
+unchanged. The floating right-side instruction HUD is removed — the dash
+tablet is the only delivery UI in VR.

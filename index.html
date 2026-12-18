@@ -3801,9 +3801,7 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   group.add(ground);
 
   const label = makeSignSprite(String(site.number), `${site.street} · DROP-OFF`, accent, 768, 256);
-  label.position.set(site.center.x, site.center.y + 10.4, site.center.z);
-  label.scale.set(11.5, 3.85, 1);
-  group.add(label);
+  label.visible = false;
   group.visible = false;
   world.add(group);
   site.group = group;
@@ -3834,11 +3832,11 @@ function buildHouseVisual(site, accent = '#ffd54a') {
   orb.position.set(site.porch.x, site.porch.y + 2.15, site.porch.z);
   const plaque = makeSignSprite(String(site.number), site.street, accent, 512, 256);
   plaque.position.set(
-    site.porch.x + site.front.x * 1.5,
-    site.porch.y + 1.8,
-    site.porch.z + site.front.z * 1.5
+    site.porch.x + site.front.x * 0.35,
+    site.porch.y + 1.65,
+    site.porch.z + site.front.z * 0.35
   );
-  plaque.scale.set(5.4, 2.7, 1);
+  plaque.scale.set(1.35, 0.68, 1);
   // Calm guide pillar over the number while verifying, so it is easy to
   // find from the street without anything flashing.
   const plaquePillar = new THREE.Mesh(
@@ -3868,7 +3866,7 @@ function buildHouseVisual(site, accent = '#ffd54a') {
       state.height.at(x - 0.25, z - 0.25), state.height.at(x + 0.25, z - 0.25),
       state.height.at(x - 0.25, z + 0.25), state.height.at(x + 0.25, z + 0.25),
       site.porch.y,
-    ) + 0.16;
+    ) + 0.46;
     const slotGroup = new THREE.Group();
     slotGroup.position.set(x, y, z);
     slotGroup.rotation.y = Math.atan2(site.front.x, site.front.z);
@@ -3895,8 +3893,8 @@ function buildHouseVisual(site, accent = '#ffd54a') {
     mkEdge(0.04, 0.46, -0.22, 0); mkEdge(0.04, 0.46, 0.22, 0);
     // Glowing corner posts so the square reads from any angle/height.
     for (const [cx, cz] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.42, 6), edgeMat);
-      post.position.set(cx, 0.21, cz);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.55, 6), edgeMat);
+      post.position.set(cx, 0.1, cz);
       post.renderOrder = 61;
       slotGroup.add(post);
     }
@@ -5986,7 +5984,7 @@ function updateDeliveryUI(force = false) {
     dlvExitBtn.style.display = showExit ? 'block' : 'none';
   }
   if (dlvDriveBtn) dlvDriveBtn.style.display = delivery.onFoot ? 'block' : 'none';
-  if (delivery.vrHud) drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target);
+  // Floating instruction HUD removed at user request; dash tablet only.
 }
 
 function drawVrDeliveryHud(promptText, promptKind, stageLabel, distance, target) {
@@ -6220,7 +6218,7 @@ function updateDelivery(dt) {
     if (house.groundMat) house.groundMat.opacity = delivery.delivered ? 0.2 : 0.13 + 0.02 * Math.sin(now * 0.0016);
     if (house.label) {
       const s = 1 + 0.008 * Math.sin(now * 0.0016);
-      house.label.scale.set(11.5 * s, 3.85 * s, 1);
+      house.label.visible = false;
     }
     if (house.porchGroup && house.porchGroup.visible) {
       if (house.porchRing) {
@@ -6230,11 +6228,9 @@ function updateDelivery(dt) {
       }
       if (house.plaque) {
         const ps = 1 + 0.018 * Math.sin(now * 0.0016);
-        house.plaque.scale.set(5.4 * ps, 2.7 * ps, 1);
+        house.plaque.scale.set(1.35 * ps, 0.68 * ps, 1);
       }
-      if (house.plaquePillar) {
-        house.plaquePillar.visible = delivery.stage === 'verify';
-      }
+      if (house.plaquePillar) house.plaquePillar.visible = false;
       if (house.porchSlots) {
         const showSlots = ['to_customer', 'verify', 'unload', 'to_porch', 'done']
           .includes(delivery.stage);
@@ -6257,7 +6253,7 @@ function updateDelivery(dt) {
       }
     }
   }
-  if (delivery.vrHud) delivery.vrHud.visible = renderer.xr.isPresenting;
+  if (delivery.vrHud) delivery.vrHud.visible = false;
   if (target) recomputeRoute(false);
   delivery.uiTimer += dt;
   if (delivery.uiTimer >= 0.1) {
