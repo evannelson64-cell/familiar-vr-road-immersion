@@ -1531,22 +1531,43 @@ function buildHeightField(base, bounds, step = 20) {
   const nx = Math.ceil((bounds.maxX - bounds.minX) / step) + 1;
   const nz = Math.ceil((bounds.maxZ - bounds.minZ) / step) + 1;
   const data = new Float32Array(nx * nz);
-  const ray = new THREE.Raycaster();
-  const origin = new THREE.Vector3();
-  const down = new THREE.Vector3(0, -1, 0);
+  // Rasterise the base terrain triangles straight into the height grid.
+  // Raycasting each grid point against every triangle was ~37k triangles x
+  // ~42k samples on the 4 km map and froze the tab for over a minute.
+  const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3();
+  const fill = new Uint8Array(nx * nz);
   let valid = 0;
-  for (let iz = 0; iz < nz; iz += 1) {
-    const z = bounds.minZ + iz * step;
-    for (let ix = 0; ix < nx; ix += 1) {
-      const x = bounds.minX + ix * step;
-      origin.set(x, 2000, z);
-      ray.set(origin, down);
-      const hit = ray.intersectObject(base, false)[0];
-      if (hit) {
-        data[iz * nx + ix] = hit.point.y;
-        valid += 1;
-      } else {
-        data[iz * nx + ix] = 0;
+  if (base?.geometry?.attributes?.position) {
+    base.updateMatrixWorld(true);
+    const pos = base.geometry.attributes.position;
+    const idx = base.geometry.index;
+    const count = idx ? idx.count : pos.count;
+    const get = (n) => (idx ? idx.getX(n) : n);
+    for (let i = 0; i + 2 < count; i += 3) {
+      a.fromBufferAttribute(pos, get(i)).applyMatrix4(base.matrixWorld);
+      b.fromBufferAttribute(pos, get(i + 1)).applyMatrix4(base.matrixWorld);
+      c.fromBufferAttribute(pos, get(i + 2)).applyMatrix4(base.matrixWorld);
+      const x0 = Math.max(0, Math.floor((Math.min(a.x, b.x, c.x) - bounds.minX) / step));
+      const x1 = Math.min(nx - 1, Math.ceil((Math.max(a.x, b.x, c.x) - bounds.minX) / step));
+      const z0 = Math.max(0, Math.floor((Math.min(a.z, b.z, c.z) - bounds.minZ) / step));
+      const z1 = Math.min(nz - 1, Math.ceil((Math.max(a.z, b.z, c.z) - bounds.minZ) / step));
+      if ((x1 - x0 + 1) * (z1 - z0 + 1) > 40000) continue; // degenerate giant triangle
+      const den = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+      if (Math.abs(den) < 1e-9) continue;
+      for (let iz = z0; iz <= z1; iz += 1) {
+        const pz = bounds.minZ + iz * step;
+        for (let ix = x0; ix <= x1; ix += 1) {
+          const px = bounds.minX + ix * step;
+          const w0 = ((b.z - c.z) * (px - c.x) + (c.x - b.x) * (pz - c.z)) / den;
+          const w1 = ((c.z - a.z) * (px - c.x) + (a.x - c.x) * (pz - c.z)) / den;
+          const w2 = 1 - w0 - w1;
+          const e = -0.02;
+          if (w0 >= e && w1 >= e && w2 >= e) {
+            const k = iz * nx + ix;
+            if (!fill[k]) { fill[k] = 1; valid += 1; }
+            data[k] = w0 * a.y + w1 * b.y + w2 * c.y;
+          }
+        }
       }
     }
   }
