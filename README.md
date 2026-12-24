@@ -589,6 +589,11 @@ plain `ws://localhost` server, so live traffic requires the local server.
 - Grocery-bag kraft paper: [ambientCG "Cardboard002"](https://ambientcg.com/view?id=Cardboard002),
   CC0 (resized to 512×512, colour-balanced, embedded in `index.html`; the
   printed "Tuma Joe's Market" design is drawn over it in canvas).
+- Grocery photos: [ambientCG "3D Bread 011"](https://ambientcg.com/view?id=3DBread011)
+  crust, ["3D Lemon 001"](https://ambientcg.com/view?id=3DLemon001) peel
+  (hue-shifted to orange), and ["Leaf001"](https://ambientcg.com/view?id=Leaf001)
+  with its opacity mask, all CC0 (cropped/resized and embedded in
+  `index.html`; milk-carton and cereal-box printing is drawn in canvas).
 
 ## Live traffic with a token (Tailscale Funnel)
 
