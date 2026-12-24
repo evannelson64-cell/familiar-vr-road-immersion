@@ -698,3 +698,14 @@ is most of the visible grass) at 3.5 m, grass photo saturation/contrast
 boosted so it does not read flat olive — plus instanced low-poly grass tufts
 that sway in the wind and only grow on lawn (never through roads, sidewalks
 or houses).
+
+Car extras: synthesized WebAudio engine sound responsive to throttle/speed
+(mute in web panel + VR menu, remembered), max throttle 1.5x (accel
+13.5 m/s^2, top speed 30 m/s), opening driver door (V key, web/VR menu
+button, left-hand squeeze near the handle in VR, auto open/close on
+exit/enter car), turn signals (Q/E, VR right-stick-click cycle, VR menu,
+exterior + dash blinkers, click sound, auto-cancel after a turn) with
+press-to-bind G29/gamepad calibration in the web panel (saved in
+localStorage, defaults pad buttons 4/5). The always-on navigation dash
+screen (and the cabin model's dash-screen glow) is removed; the TumaDash
+tablet stays.

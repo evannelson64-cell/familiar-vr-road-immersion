@@ -143,7 +143,7 @@
     <div class="sub">Tuma Road · Yorkville, IL · 1.6 km sample</div>
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
-    <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>E</b> interact · <b>F</b> get in car (on foot) · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard</div>
+    <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>E</b> interact · <b>F</b> get in car (on foot) · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard · <b>Q/E</b> turn signals · <b>V</b> door</div>
     <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers · on foot: <b>left stick</b> walk · <b>right stick</b> turn · <b>squeeze grip</b> grab/release bag · <b>A</b> interact · <b>B</b> get in car (on foot) · <b>hold X + stick</b> align seat · <b>Y</b> reseat · on foot <b>X/Y</b> head height · <b>stick-click</b> menu</div>
   </div>
   <div id="buttons" class="panel">
@@ -155,6 +155,11 @@
     <button id="btnReset">Reset car</button>
     <button id="btnPin">Hide pin</button>
     <button id="btnLight">🌇 Golden hour</button>
+    <button id="btnSound">🔊 Engine sound: on</button>
+    <button id="btnDoor">🚪 Open door</button>
+    <button id="btnBindL">Bind ◀ signal</button>
+    <button id="btnBindR">Bind ▶ signal</button>
+    <div id="sigBindLabel" style="font-size:11px;color:#9fb0c3;padding:2px 4px">Signals: Q / E · pad btn 4 / 5</div>
     <div id="vr"></div>
   </div>
   <div id="deliveryPanel" class="panel" hidden>
@@ -172,7 +177,7 @@
   <div id="toast"></div>
   <div id="driveHud" class="panel" hidden>
     <div class="speed"><span id="speedVal">0</span><small>km/h</small></div>
-    <div class="gear" id="gearVal">D</div>
+    <div class="gear" id="gearVal">D</div><div id="sigHud" style="font-size:22px;font-weight:800;color:#3a4654"><span id="sigL">◀</span> <span id="sigR">▶</span></div>
     <div class="help"><b>WASD</b> drive · <b>Space</b> handbrake · <b>R</b> reset · <b>C</b> camera · <b>Esc</b> exit</div>
     <button id="btnExitDrive">Exit</button>
   </div>
@@ -1317,6 +1322,12 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyR' && state.mode === 'drive' && !delivery.onFoot) resetCar();
   if (event.code === 'KeyC' && state.mode === 'drive') state.chase = !state.chase;
   if (event.code === 'KeyG') toggleWheelInput();
+  initEngineAudio();
+  if (!event.repeat && state.mode === 'drive' && !delivery.onFoot) {
+    if (event.code === 'KeyQ') toggleSignal(-1);
+    if (event.code === 'KeyE' && !(delivery.active && computeDeliveryPrompt()?.action)) toggleSignal(1);
+    if (event.code === 'KeyV') toggleDoor();
+  }
   if (event.code === 'KeyE' && state.mode === 'drive' && !event.repeat) deliveryInteract();
   if (event.code === 'KeyF' && delivery.onFoot && !event.repeat) enterCarForDelivery();
   if (event.code === 'KeyX' && delivery.stage === 'offer' && !event.repeat) declineOffer();
@@ -2178,7 +2189,7 @@ const CAR = {
   // Physics-only steering multiplier: the visual wheel/front wheels keep their
   // original angle, while the actual turn rate is 1.5x more responsive.
   steerGain: 1.5,
-  accel: 9.0,
+  accel: 13.5, // 1.5x max throttle (was 9.0)
   roll: 0.1,
   // Strong service brake (~1.7x the old 13 m/s^2) so the car stops
   // decisively; reverse still engages if the brake stays held after
@@ -2188,7 +2199,7 @@ const CAR = {
   reverseDwell: 0.35,
   roll: 0.1,
   drag: 0.0014,
-  topSpeed: 26,
+  topSpeed: 30,
   reverseTop: 8,
   radius: 1.6,
 };
@@ -2404,6 +2415,7 @@ function makeCockpit() {
   );
   // Sits on top of the centre dash, below the windscreen sightline.
   screen.position.set(0.0, 0.948, -0.79);
+  screen.visible = false; // nav dash panel removed at user request (tablet stays)
   screen.rotation.x = -0.42;
 
   vr.ghosts.left = createGhostHand();
@@ -2416,6 +2428,304 @@ function makeCockpit() {
   cockpit.userData = { canvas, tex, screen, wheelMat, procedural: proceduralCockpit };
 }
 makeCockpit();
+
+// ---------------------------------------------------------------------------
+// Engine sound, turn signals, driver door (user request 2026-12-23)
+// ---------------------------------------------------------------------------
+const engineAudio = {
+  ctx: null, master: null, osc: null, sub: null, noiseGain: null,
+  filter: null, windGain: null, rpm: 800,
+  muted: (() => { try { return localStorage.getItem('familiarEngineMuted') === '1'; } catch { return false; } })(),
+};
+function initEngineAudio() {
+  if (engineAudio.ctx) { engineAudio.ctx.resume?.(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ctx = new AC();
+  engineAudio.ctx = ctx;
+  const master = ctx.createGain();
+  master.gain.value = engineAudio.muted ? 0 : 0.9;
+  master.connect(ctx.destination);
+  engineAudio.master = master;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass'; filter.frequency.value = 500; filter.Q.value = 2;
+  const engGain = ctx.createGain(); engGain.gain.value = 0.05;
+  filter.connect(engGain); engGain.connect(master);
+  engineAudio.filter = filter; engineAudio.engGain = engGain;
+  const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 27;
+  const sub = ctx.createOscillator(); sub.type = 'square'; sub.frequency.value = 13.5;
+  const subGain = ctx.createGain(); subGain.gain.value = 0.6;
+  osc.connect(filter); sub.connect(subGain); subGain.connect(filter);
+  osc.start(); sub.start();
+  engineAudio.osc = osc; engineAudio.sub = sub;
+  // Filtered noise: exhaust breath + wind/road at speed.
+  const len = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+  const noise = ctx.createBufferSource(); noise.buffer = buf; noise.loop = true;
+  const noiseFilter = ctx.createBiquadFilter();
+  noiseFilter.type = 'bandpass'; noiseFilter.frequency.value = 700; noiseFilter.Q.value = 0.6;
+  const noiseGain = ctx.createGain(); noiseGain.gain.value = 0.008;
+  noise.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(master);
+  noise.start();
+  engineAudio.noiseGain = noiseGain; engineAudio.noiseFilter = noiseFilter;
+  const wind = ctx.createBufferSource(); wind.buffer = buf; wind.loop = true; wind.playbackRate.value = 0.5;
+  const windFilter = ctx.createBiquadFilter();
+  windFilter.type = 'lowpass'; windFilter.frequency.value = 400;
+  const windGain = ctx.createGain(); windGain.gain.value = 0;
+  wind.connect(windFilter); windFilter.connect(windGain); windGain.connect(master);
+  wind.start();
+  engineAudio.windGain = windGain;
+  updateSoundButton();
+}
+function updateSoundButton() {
+  const b = document.getElementById('btnSound');
+  if (b) b.textContent = engineAudio.muted ? '🔇 Engine sound: off' : '🔊 Engine sound: on';
+}
+function toggleEngineMute() {
+  engineAudio.muted = !engineAudio.muted;
+  try { localStorage.setItem('familiarEngineMuted', engineAudio.muted ? '1' : '0'); } catch { /* ignore */ }
+  if (engineAudio.master) engineAudio.master.gain.value = engineAudio.muted ? 0 : 0.9;
+  updateSoundButton();
+  vrMenuSignature = '';
+}
+function signalClick(on) {
+  if (!engineAudio.ctx || engineAudio.muted) return;
+  const ctx = engineAudio.ctx;
+  const o = ctx.createOscillator(); o.type = 'square';
+  o.frequency.value = on ? 1900 : 1400;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.06, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.045);
+  o.connect(g); g.connect(engineAudio.master);
+  o.start(); o.stop(ctx.currentTime + 0.05);
+}
+function doorThunk(open) {
+  if (!engineAudio.ctx || engineAudio.muted) return;
+  const ctx = engineAudio.ctx;
+  const o = ctx.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(open ? 110 : 80, ctx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(45, ctx.currentTime + 0.16);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.16, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.2);
+  o.connect(g); g.connect(engineAudio.master);
+  o.start(); o.stop(ctx.currentTime + 0.22);
+}
+
+// Turn signals -------------------------------------------------------------
+const signalState = { side: 0, t: 0, on: false, startYaw: 0, age: 0 };
+const signalBinds = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('familiarSignalBinds') || 'null');
+    if (saved?.left && saved?.right) return saved;
+  } catch { /* ignore */ }
+  return { left: { type: 'pad', index: 4 }, right: { type: 'pad', index: 5 } };
+})();
+let signalBindingFor = 0; // -1 left, 1 right, 0 none
+const prevPadButtons = new Map();
+let prevWheelBtn = 0;
+let prevRightStickClick = false;
+
+function describeBind(b) { return b.type === 'wheel' ? `G29 btn ${b.index}` : `pad btn ${b.index}`; }
+function updateBindLabel() {
+  const el = document.getElementById('sigBindLabel');
+  if (el) el.textContent = signalBindingFor
+    ? `Press a G29/gamepad button for ${signalBindingFor < 0 ? '◀ left' : '▶ right'} signal…`
+    : `Signals: Q / E · ${describeBind(signalBinds.left)} / ${describeBind(signalBinds.right)}`;
+}
+function startSignalBind(side) {
+  initEngineAudio();
+  signalBindingFor = side;
+  updateBindLabel();
+  showToast(`Press any G29 / gamepad button to bind the ${side < 0 ? 'left' : 'right'} turn signal`, 'good');
+}
+function toggleSignal(side) {
+  initEngineAudio();
+  signalState.side = signalState.side === side ? 0 : side;
+  signalState.t = 0; signalState.on = signalState.side !== 0;
+  signalState.startYaw = car.yaw; signalState.age = 0;
+  if (signalState.side) signalClick(true);
+}
+function cancelSignal() { signalState.side = 0; signalState.on = false; }
+
+// Exterior blinker lamps + dash arrows.
+const blinkerMats = { left: [], right: [] };
+{
+  for (const side of [-1, 1]) {
+    for (const z of [-2.18, 2.18]) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x3a2c10 });
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.05), mat);
+      lamp.position.set(side * 0.82, 0.72, z);
+      carVisual.add(lamp);
+      blinkerMats[side < 0 ? 'left' : 'right'].push(mat);
+    }
+    const arrowMat = new THREE.MeshBasicMaterial({ color: 0x2c2410, toneMapped: false });
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 3), arrowMat);
+    arrow.position.set(-0.34 + side * 0.13, 0.99, -0.84);
+    arrow.rotation.z = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    cockpit.add(arrow);
+    blinkerMats[side < 0 ? 'left' : 'right'].push(arrowMat);
+  }
+}
+
+// Driver door (fake panel; cabin body is one merged mesh) ------------------
+const doorState = { open: false, angle: 0, prevGrip: false };
+function buildDoorPanel(exterior) {
+  const hinge = new THREE.Group();
+  const trim = new THREE.MeshBasicMaterial({ color: exterior ? 0x2f6f9e : 0x39434a });
+  const inner = new THREE.MeshBasicMaterial({ color: 0x4a545c });
+  const glass = new THREE.MeshBasicMaterial({ color: 0x9fc4d8, transparent: true, opacity: 0.28 });
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.52, 1.02), trim);
+  lower.position.set(0, 0.62, 0.51);
+  const card = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.44, 0.94), inner);
+  card.position.set(0.035, 0.62, 0.51);
+  const armrest = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.5), inner);
+  armrest.position.set(0.06, 0.78, 0.55);
+  const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 1.0), trim);
+  frameTop.position.set(0, 1.42, 0.5);
+  const frameRear = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.55, 0.05), trim);
+  frameRear.position.set(0, 1.15, 0.99);
+  const frameFront = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.55, 0.05), trim);
+  frameFront.position.set(0, 1.15, 0.04);
+  frameFront.rotation.x = 0.18;
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.5), glass);
+  win.rotation.y = Math.PI / 2;
+  win.position.set(0, 1.16, 0.51);
+  const handle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.05, 0.035, 0.17),
+    new THREE.MeshBasicMaterial({ color: 0xd9a92b })
+  );
+  handle.position.set(0.06, 0.92, 0.86);
+  handle.name = 'doorHandle';
+  hinge.add(lower, card, armrest, frameTop, frameRear, frameFront, win, handle);
+  return hinge;
+}
+const cockpitDoor = buildDoorPanel(false);
+cockpitDoor.position.set(-0.84, 0, -0.58);
+cockpit.add(cockpitDoor);
+const carDoor = buildDoorPanel(true);
+carDoor.position.set(-0.94, 0, -0.58);
+carVisual.add(carDoor);
+function setDoor(open) {
+  if (doorState.open === open) return;
+  doorState.open = open;
+  doorThunk(open);
+  const b = document.getElementById('btnDoor');
+  if (b) b.textContent = open ? '🚪 Close door' : '🚪 Open door';
+  vrMenuSignature = '';
+}
+function toggleDoor() { initEngineAudio(); setDoor(!doorState.open); }
+
+function pollSignalButtons() {
+  const pads = navigator.getGamepads?.() ?? [];
+  for (const pad of pads) {
+    if (!pad?.connected) continue;
+    (pad.buttons ?? []).forEach((btn, i) => {
+      const key = `${pad.index}:${i}`;
+      const down = Boolean(btn.pressed);
+      const edge = down && !prevPadButtons.get(key);
+      prevPadButtons.set(key, down);
+      if (!edge) return;
+      if (signalBindingFor) {
+        signalBinds[signalBindingFor < 0 ? 'left' : 'right'] = { type: 'pad', index: i };
+        finishSignalBind();
+      } else if (signalBinds.left.type === 'pad' && signalBinds.left.index === i) toggleSignal(-1);
+      else if (signalBinds.right.type === 'pad' && signalBinds.right.index === i) toggleSignal(1);
+    });
+  }
+  // G29 bridge buttons arrive as a bitmask in wheelIn.btn.
+  const btn = wheelIn.btn | 0;
+  const changed = btn & ~prevWheelBtn;
+  prevWheelBtn = btn;
+  if (changed) {
+    for (let i = 0; i < 31; i += 1) {
+      if (!(changed & (1 << i))) continue;
+      if (signalBindingFor) {
+        signalBinds[signalBindingFor < 0 ? 'left' : 'right'] = { type: 'wheel', index: i };
+        finishSignalBind();
+      } else if (signalBinds.left.type === 'wheel' && signalBinds.left.index === i) toggleSignal(-1);
+      else if (signalBinds.right.type === 'wheel' && signalBinds.right.index === i) toggleSignal(1);
+    }
+  }
+}
+function finishSignalBind() {
+  try { localStorage.setItem('familiarSignalBinds', JSON.stringify(signalBinds)); } catch { /* ignore */ }
+  showToast(`Signal bound: ◀ ${describeBind(signalBinds.left)} · ▶ ${describeBind(signalBinds.right)}`, 'good');
+  signalBindingFor = 0;
+  updateBindLabel();
+}
+
+function updateCarExtras(dt) {
+  pollSignalButtons();
+  // VR: right thumbstick click cycles signals ◀ -> off -> ▶ -> off;
+  // left hand near the door handle + squeeze toggles the door.
+  if (renderer.xr.isPresenting && vr.lastControllers) {
+    const rc = vr.lastControllers.right.stickClick;
+    if (rc && !prevRightStickClick && !delivery.onFoot) {
+      if (signalState.side === 0) toggleSignal(-1);
+      else if (signalState.side === -1) toggleSignal(1);
+      else cancelSignal();
+    }
+    prevRightStickClick = rc;
+    const hand = vr.hands?.left;
+    const grip = (vr.lastControllers.left.squeeze ?? 0) > 0.55;
+    if (hand && grip && !doorState.prevGrip && !delivery.onFoot) {
+      // Handle in cockpit space, accounting for door swing roughly.
+      const hx = -0.78 + Math.sin(doorState.angle) * 0.86;
+      const hz = -0.58 + Math.cos(doorState.angle) * 0.86;
+      if (Math.hypot(hand.x - hx, hand.y - 0.92, hand.z - hz) < 0.34) toggleDoor();
+    }
+    doorState.prevGrip = grip;
+  }
+  // Signal blink + auto-cancel after a real turn.
+  if (signalState.side) {
+    signalState.t += dt; signalState.age += dt;
+    const on = (signalState.t % 0.85) < 0.48;
+    if (on !== signalState.on) { signalState.on = on; signalClick(on); }
+    let dyaw = Math.abs(car.yaw - signalState.startYaw);
+    if (dyaw > Math.PI) dyaw = Math.PI * 2 - dyaw;
+    if ((dyaw > 0.55 && Math.abs(car.steer) < 0.09) || signalState.age > 30) cancelSignal();
+  }
+  const lit = (side) => signalState.side === side && signalState.on;
+  for (const m of blinkerMats.left) m.color.setHex(lit(-1) ? 0xffb020 : 0x3a2c10);
+  for (const m of blinkerMats.right) m.color.setHex(lit(1) ? 0xffb020 : 0x3a2c10);
+  const sl = document.getElementById('sigL');
+  const sr = document.getElementById('sigR');
+  if (sl) sl.style.color = lit(-1) ? '#ffb020' : '#3a4654';
+  if (sr) sr.style.color = lit(1) ? '#ffb020' : '#3a4654';
+  // Door swing animation (both cockpit + exterior copies).
+  const target = doorState.open ? -1.02 : 0;
+  doorState.angle += (target - doorState.angle) * Math.min(1, dt * 5.5);
+  cockpitDoor.rotation.y = doorState.angle;
+  carDoor.rotation.y = doorState.angle;
+  // Engine audio follows throttle + speed.
+  if (engineAudio.ctx) {
+    const driving = state.mode === 'drive' && !delivery.onFoot;
+    const speedRatio = Math.min(1, Math.abs(car.speed) / CAR.topSpeed);
+    const targetRpm = driving
+      ? 800 + input.throttle * 3400 + speedRatio * 2400 + (input.brake > 0 && car.speed < -0.2 ? 500 : 0)
+      : 0;
+    engineAudio.rpm += (targetRpm - engineAudio.rpm) * Math.min(1, dt * (input.throttle > 0.1 ? 5 : 2.5));
+    const rpm = Math.max(0, engineAudio.rpm);
+    const t = engineAudio.ctx.currentTime;
+    const firing = Math.max(1, rpm / 30); // 4-cyl 4-stroke firing Hz
+    engineAudio.osc.frequency.setTargetAtTime(firing, t, 0.03);
+    engineAudio.sub.frequency.setTargetAtTime(firing / 2, t, 0.03);
+    engineAudio.filter.frequency.setTargetAtTime(320 + input.throttle * 1100 + rpm * 0.12, t, 0.05);
+    engineAudio.engGain.gain.setTargetAtTime(
+      rpm < 60 ? 0 : 0.035 + input.throttle * 0.075 + speedRatio * 0.02, t, 0.06);
+    engineAudio.noiseGain.gain.setTargetAtTime(
+      rpm < 60 ? 0 : 0.006 + input.throttle * 0.03, t, 0.06);
+    engineAudio.noiseFilter.frequency.setTargetAtTime(500 + rpm * 0.25, t, 0.06);
+    engineAudio.windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.05, t, 0.1);
+  }
+}
+updateBindLabel();
+updateSoundButton();
+renderer.xr.addEventListener?.('sessionstart', () => initEngineAudio());
+
 
 // ---------------------------------------------------------------------------
 // Detailed car and cabin (CC0 assets from Grab3D, see assets/car/LICENSE-*).
@@ -2517,7 +2827,7 @@ assetLoader.load('assets/car/modern-car-interior-charcoal.glb', (gltf) => {
     if (child.isMesh) child.frustumCulled = false;
     // No dingy windshield: hide the tinted glass mesh entirely.
     const matName = child.material?.name || '';
-    if (/windshield/i.test(child.name || '') || /windshield/i.test(matName)) {
+    if (/windshield|dash_screen/i.test(child.name || '') || /windshield/i.test(matName)) {
       child.visible = false;
     }
   });
@@ -2538,6 +2848,7 @@ assetLoader.load('assets/car/modern-car-interior-charcoal.glb', (gltf) => {
   screen.geometry.dispose();
   screen.geometry = new THREE.PlaneGeometry(0.22, 0.11);
   screen.position.set(0.008, 0.905, -0.845);
+  screen.visible = false;
   screen.rotation.set(-0.38, 0, 0);
 
   console.log('Detailed cabin ready',
@@ -6067,6 +6378,7 @@ function exitCarForDelivery() {
   delivery.previousSqueeze.left = false;
   delivery.previousSqueeze.right = false;
   applyWalkingVisuals(true);
+  setDoor(true);
   keys.clear();
   if (allBagsLoaded() && !delivery.houseVerified && porchBagCount() === 0
     && house && dist2D(delivery.walker, house.porch) < 44) {
@@ -6089,6 +6401,7 @@ function enterCarForDelivery(opts = {}) {
   // Getting in manually during the thank-you pause skips the rest of it.
   delivery.pickupCompleteAt = 0;
   applyWalkingVisuals(false);
+  setDoor(false);
   keys.clear();
   const readyToDeliver = allBagsLoaded() || porchBagCount() > 0;
   if (delivery.stage !== 'verify' && delivery.stage !== 'offer') {
@@ -8150,6 +8463,7 @@ function tick() {
 
   updateAiTraffic(trafficDt);
   updateDelivery(dt);
+  updateCarExtras(dt);
   if (delivery.active && !delivery.delivered && allBagsOnPorch() && delivery.sites?.house) {
     finishOrder(delivery.sites.house);
   }
@@ -8220,7 +8534,7 @@ let vrMenuTex = null;
 let vrMenuSignature = '';
 let vrMenuHint = null;
 const VR_MENU_W = 640;
-const VR_MENU_H = 1108; // header 92 + 16 rows * 63 + padding
+const VR_MENU_H = 1360; // header 92 + 20 rows * 63 + padding
 const VR_MENU_HEADER = 92;
 const VR_MENU_ROW = 63;
 
@@ -8242,6 +8556,10 @@ function vrMenuButtons() {
     { id: 'verify', label: 'Verify house number', enabled: delivery.stage === 'verify' },
     { id: 'decline', label: 'Decline offer', enabled: delivery.stage === 'offer' },
     { id: 'newOrder', label: 'New order', enabled: delivery.stage === 'done' },
+    { id: 'sound', label: `Engine sound: ${engineAudio.muted ? 'off' : 'on'}`, enabled: true },
+    { id: 'door', label: doorState.open ? 'Close door' : 'Open door', enabled: true },
+    { id: 'sigL', label: '◀ Left signal', enabled: true },
+    { id: 'sigR', label: 'Right signal ▶', enabled: true },
     { id: 'close', label: 'Close menu ✕', enabled: true },
   ];
 }
@@ -8339,6 +8657,10 @@ function vrMenuAction(id) {
     case 'verify': armVerify(); vr.menuOpen = false; break;
     case 'decline': declineOffer(); break;
     case 'newOrder': startDelivery(); break;
+    case 'sound': toggleEngineMute(); break;
+    case 'door': toggleDoor(); break;
+    case 'sigL': toggleSignal(-1); break;
+    case 'sigR': toggleSignal(1); break;
     case 'close': vr.menuOpen = false; break;
     default: break;
   }
@@ -8492,6 +8814,11 @@ btnDelivery.onclick = () => {
 };
 if (dlvAgain) dlvAgain.onclick = () => startDelivery();
 document.getElementById('btnLight').onclick = cycleTimeOfDay;
+document.getElementById('btnSound').onclick = () => { initEngineAudio(); toggleEngineMute(); };
+document.getElementById('btnDoor').onclick = () => toggleDoor();
+document.getElementById('btnBindL').onclick = () => startSignalBind(-1);
+document.getElementById('btnBindR').onclick = () => startSignalBind(1);
+window.addEventListener('pointerdown', () => initEngineAudio(), { passive: true });
 document.getElementById('btnPin').onclick = () => {
   state.pinWanted = !state.pinWanted;
   document.getElementById('btnPin').textContent = state.pinWanted ? 'Hide pin' : 'Show pin';
