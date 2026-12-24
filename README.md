@@ -582,6 +582,10 @@ plain `ws://localhost` server, so live traffic requires the local server.
   `assets/car/LICENSE-car.txt` and `LICENSE-interior.txt`). The imported models
   were geometry-scaled/rotated and, for the cabin, texture-recoloured; the
   exterior's placeholder interior was removed.
+- Road texture: [Poly Haven "Asphalt 02"](https://polyhaven.com/a/asphalt_02)
+  by Rob Tuytel, CC0 (resized to 512×512 and embedded in `index.html`).
+- Grass texture: [ambientCG "Grass004"](https://ambientcg.com/view?id=Grass004),
+  CC0 (resized to 512×512 and embedded in `index.html`).
 
 ## Live traffic with a token (Tailscale Funnel)
 
@@ -679,8 +683,9 @@ level height.
 Graphics "fun light" pass: Day / Golden hour / Dusk presets (web button and
 VR menu, remembered between sessions) with a gradient sky dome, sun glow,
 horizon fog, ACES tone mapping and a per-preset tint on the unlit world.
-Asphalt and grass now use generated tileable image textures (aggregate
-stones, cracks and tar strips; blade strokes and patchy lawn tones) sampled
-by ground position with a rotated second layer so repeats stay invisible
-over long stretches, plus instanced low-poly grass tufts that sway in the
-wind and only grow on lawn (never through roads, sidewalks or houses).
+Asphalt and grass now use real CC0 photo textures (Poly Haven Asphalt 02,
+ambientCG Grass004; see Credits) embedded in the page and mapped by ground
+position — roads at a 6 m repeat, lawns (land plus the base terrain, which
+is most of the visible grass) at 5 m — plus instanced low-poly grass tufts
+that sway in the wind and only grow on lawn (never through roads, sidewalks
+or houses).
