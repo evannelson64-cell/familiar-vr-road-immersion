@@ -154,6 +154,7 @@
     <button id="btnStreet">Street level</button>
     <button id="btnReset">Reset car</button>
     <button id="btnPin">Hide pin</button>
+    <button id="btnLight">🌇 Golden hour</button>
     <div id="vr"></div>
   </div>
   <div id="deliveryPanel" class="panel" hidden>
@@ -258,12 +259,17 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+// ACES filmic gives the cheap "baked / photographed" roll-off: bright sky and
+// sunlit roofs stop clipping to flat white, shadows keep some colour. UI
+// canvas textures already opt out with toneMapped:false where readability
+// matters (tablet, VR menu, signs, celebration).
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 renderer.xr.enabled = true;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xd9efff);
+scene.background = new THREE.Color(0xf2b183);
 
 // In VR the cockpit stays at the origin and this group carries the whole
 // neighborhood past it, which is both comfortable and matches the sand table.
@@ -283,10 +289,172 @@ controls.minDistance = 6;
 controls.maxDistance = 6000;
 controls.target.set(0, 0, 0);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6b7a, 3.0));
-const sun = new THREE.DirectionalLight(0xfff6e0, 2.0);
+// ---------------------------------------------------------------------------
+// "Fun light" pass: time-of-day presets instead of true lightmap baking.
+// The neighbourhood GLB is unlit vertex colour with a baked shadow mesh
+// already in it, so the cheap equivalents that read as baked are: a gradient
+// sky dome with sun glow, horizon-matched fog, ACES tone mapping, warm/cool
+// hemisphere + sun for the lit props (cars, trees, cockpit), and a per-preset
+// tint multiplied into the world's unlit materials. No shadow maps (Quest
+// perf); cars already carry fake contact-shadow blobs.
+// ---------------------------------------------------------------------------
+const hemisphere = new THREE.HemisphereLight(0xffffff, 0x5a6b7a, 1.2);
+scene.add(hemisphere);
+const sun = new THREE.DirectionalLight(0xfff6e0, 1.6);
 sun.position.set(-500, 800, 300);
 scene.add(sun);
+
+// Materials of the loaded neighbourhood GLB, tinted per preset in
+// applyTimeOfDay (filled by loadModel; empty until the model arrives).
+const worldTintMats = [];
+
+const TIME_PRESETS = [
+  {
+    id: 'day', label: '☀️ Day',
+    skyTop: 0x2f7fc4, horizon: 0xcfe9f7, fog: 0xcfe0ea, fogNear: 380, fogFar: 2600,
+    hemiSky: 0xcfe8ff, hemiGround: 0x7d8f6a, hemi: 1.25,
+    sun: 0xfff2d8, sunI: 1.7, sunPos: [-500, 820, 320],
+    sunDisc: 0xfff6dd, sunGlow: 0.55, exposure: 1.0,
+    tint: [1.0, 1.0, 1.0], stars: 0,
+  },
+  {
+    id: 'golden', label: '🌇 Golden hour',
+    skyTop: 0x3d63a8, horizon: 0xffb36b, fog: 0xeeb287, fogNear: 320, fogFar: 2250,
+    hemiSky: 0xffd9b0, hemiGround: 0x6b5a44, hemi: 0.95,
+    sun: 0xff9a3c, sunI: 2.0, sunPos: [-950, 210, 380],
+    sunDisc: 0xffd9a0, sunGlow: 1.0, exposure: 1.06,
+    tint: [1.06, 0.86, 0.66], stars: 0,
+  },
+  {
+    id: 'dusk', label: '🌆 Dusk',
+    skyTop: 0x1b2750, horizon: 0xc97a63, fog: 0x6a5f78, fogNear: 240, fogFar: 1750,
+    hemiSky: 0x8fa3d9, hemiGround: 0x3d3a44, hemi: 0.72,
+    sun: 0xff7a4d, sunI: 0.75, sunPos: [-950, 70, 380],
+    sunDisc: 0xffb088, sunGlow: 0.8, exposure: 1.12,
+    // Kept bright enough that the house plaque, porch pads and tablet (all
+    // toneMapped:false / emissive-bright) stay readable while delivering.
+    tint: [0.62, 0.62, 0.8], stars: 0.9,
+  },
+];
+let timePresetIndex = (() => {
+  const saved = localStorage.getItem('familiarTimeOfDay');
+  const i = TIME_PRESETS.findIndex((p) => p.id === saved);
+  return i >= 0 ? i : 1; // default Golden hour: fun first impression
+})();
+
+// Gradient sky dome + stars, in a group that follows the camera each frame
+// (in VR the world moves around a stationary cockpit, so a fixed dome would
+// be left behind; following the camera keeps the horizon glued correctly).
+const skyGroup = new THREE.Group();
+scene.add(skyGroup);
+const skyUniforms = {
+  topColor: { value: new THREE.Color(0x3d63a8) },
+  horizonColor: { value: new THREE.Color(0xffb36b) },
+  sunDirection: { value: new THREE.Vector3(-0.85, 0.19, 0.34).normalize() },
+  sunColor: { value: new THREE.Color(0xffd9a0) },
+  sunGlow: { value: 1.0 },
+};
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(6000, 32, 16),
+  new THREE.ShaderMaterial({
+    uniforms: skyUniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 horizonColor;
+      uniform vec3 sunDirection;
+      uniform vec3 sunColor;
+      uniform float sunGlow;
+      varying vec3 vDir;
+      void main() {
+        float h = clamp(vDir.y, -1.0, 1.0);
+        float t = pow(max(h, 0.0), 0.55);
+        vec3 col = mix(horizonColor, topColor, t);
+        // Below the horizon, deepen toward the fog colour so the edge of
+        // the 1.6 km map melts into the sky instead of ending on a line.
+        col = mix(col, horizonColor * 0.82, smoothstep(0.0, -0.22, h));
+        float d = max(dot(normalize(vDir), normalize(sunDirection)), 0.0);
+        col += sunColor * (pow(d, 220.0) * 0.9 + pow(d, 10.0) * 0.32) * sunGlow;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  })
+);
+skyDome.frustumCulled = false;
+skyDome.renderOrder = -10;
+skyGroup.add(skyDome);
+
+// Stars: one Points cloud on the dome, faded in only at dusk.
+const starGeo = new THREE.BufferGeometry();
+{
+  const N = 900;
+  const pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i += 1) {
+    // Deterministic pseudo-random points on the upper hemisphere.
+    const a = Math.sin(i * 127.1) * 43758.5453;
+    const b = Math.sin(i * 311.7) * 12543.1234;
+    const theta = (a - Math.floor(a)) * Math.PI * 2;
+    const y = 0.06 + 0.94 * (b - Math.floor(b));
+    const r = Math.sqrt(Math.max(0, 1 - y * y)) * 5800;
+    pos[i * 3] = Math.cos(theta) * r;
+    pos[i * 3 + 1] = y * 5800;
+    pos[i * 3 + 2] = Math.sin(theta) * r;
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+}
+const starMat = new THREE.PointsMaterial({
+  color: 0xdfe8ff, size: 2.2, sizeAttenuation: false, transparent: true,
+  opacity: 0, depthWrite: false, fog: false, toneMapped: false,
+});
+const stars = new THREE.Points(starGeo, starMat);
+stars.frustumCulled = false;
+stars.renderOrder = -9;
+skyGroup.add(stars);
+
+scene.fog = new THREE.Fog(0xeeb287, 320, 2250);
+
+function applyTimeOfDay() {
+  const p = TIME_PRESETS[timePresetIndex];
+  renderer.toneMappingExposure = p.exposure;
+  scene.background.set(p.fog);
+  scene.fog.color.set(p.fog);
+  scene.fog.near = p.fogNear;
+  scene.fog.far = p.fogFar;
+  hemisphere.color.set(p.hemiSky);
+  hemisphere.groundColor.set(p.hemiGround);
+  hemisphere.intensity = p.hemi;
+  sun.color.set(p.sun);
+  sun.intensity = p.sunI;
+  sun.position.set(p.sunPos[0], p.sunPos[1], p.sunPos[2]);
+  skyUniforms.topColor.value.set(p.skyTop);
+  skyUniforms.horizonColor.value.set(p.horizon);
+  skyUniforms.sunColor.value.set(p.sunDisc);
+  skyUniforms.sunGlow.value = p.sunGlow;
+  skyUniforms.sunDirection.value
+    .set(p.sunPos[0], p.sunPos[1], p.sunPos[2]).normalize();
+  starMat.opacity = p.stars;
+  stars.visible = p.stars > 0;
+  for (const mat of worldTintMats) mat.color.setRGB(p.tint[0], p.tint[1], p.tint[2]);
+  const btn = document.getElementById('btnLight');
+  if (btn) btn.textContent = p.label;
+  try { localStorage.setItem('familiarTimeOfDay', p.id); } catch (err) { /* ignore */ }
+}
+function cycleTimeOfDay() {
+  timePresetIndex = (timePresetIndex + 1) % TIME_PRESETS.length;
+  applyTimeOfDay();
+  showToast(`Lighting: ${TIME_PRESETS[timePresetIndex].label}`);
+}
+applyTimeOfDay();
 
 // ---------------------------------------------------------------------------
 // AI traffic: positions streamed from SUMO over a WebSocket (see
@@ -1398,16 +1566,21 @@ function makeBroadleafTreeGeometry() {
     g.translate(limb.p[0], limb.p[1], limb.p[2]);
     parts.push(colorizeTreePart(g, 0x60422c, 0.18, 2));
   }
-  // Four faceted leaf clusters (~80 tris each).
+  // Six faceted leaf clusters: four detail-1 (80 tris each) for the main
+  // canopy plus two smaller detail-0 (20 tris) fillers low on the sides, so
+  // the silhouette reads fuller for only ~+40 tris/tree. Richer, more
+  // varied greens per cluster (deep shade to sunlit yellow-green).
   const clusters = [
-    { p: [0, 4.35, 0], s: [1.75, 1.45, 1.7] },
-    { p: [1.15, 3.72, 0.22], s: [1.25, 1.05, 1.25] },
-    { p: [-1.08, 3.84, -0.2], s: [1.3, 1.1, 1.25] },
-    { p: [0.12, 5.22, -0.12], s: [1.14, 0.95, 1.12] },
+    { p: [0, 4.35, 0], s: [1.75, 1.45, 1.7], d: 1 },
+    { p: [1.15, 3.72, 0.22], s: [1.25, 1.05, 1.25], d: 1 },
+    { p: [-1.08, 3.84, -0.2], s: [1.3, 1.1, 1.25], d: 1 },
+    { p: [0.12, 5.22, -0.12], s: [1.14, 0.95, 1.12], d: 1 },
+    { p: [0.85, 3.05, -0.55], s: [0.85, 0.7, 0.85], d: 0 },
+    { p: [-0.8, 3.15, 0.6], s: [0.8, 0.68, 0.8], d: 0 },
   ];
-  const greens = [0x4f8c36, 0x478334, 0x55933b, 0x5a9a3f];
+  const greens = [0x4a8a34, 0x3f7d2e, 0x5da244, 0x6fae4a, 0x356b28, 0x54963c];
   clusters.forEach((cluster, index) => {
-    g = new THREE.IcosahedronGeometry(1, 1);
+    g = new THREE.IcosahedronGeometry(1, cluster.d);
     g.scale(cluster.s[0], cluster.s[1], cluster.s[2]);
     g.rotateY(index * 0.7);
     g.translate(cluster.p[0], cluster.p[1], cluster.p[2]);
@@ -1423,21 +1596,24 @@ function makeConiferTreeGeometry() {
   let g = new THREE.CylinderGeometry(0.17, 0.3, 2.7, 6, 1, false);
   g.translate(0, 1.35, 0);
   parts.push(colorizeTreePart(g, 0x5c422d, 0.18, 11));
+  // Five tiers (was four) at 12 radial segments (was 9): rounder silhouette,
+  // still only ~360 tris/tree. Greens deepen toward the skirt.
   const tiers = [
-    { r: 1.62, h: 1.9, y: 2.92, c: 0x2e6847 },
-    { r: 1.34, h: 1.72, y: 3.82, c: 0x347251 },
-    { r: 1.05, h: 1.5, y: 4.68, c: 0x3b7c58 },
-    { r: 0.74, h: 1.32, y: 5.42, c: 0x43855f },
+    { r: 1.66, h: 1.85, y: 2.78, c: 0x2a5f40 },
+    { r: 1.42, h: 1.72, y: 3.62, c: 0x2f6b47 },
+    { r: 1.16, h: 1.58, y: 4.42, c: 0x357653 },
+    { r: 0.88, h: 1.42, y: 5.16, c: 0x3d815c },
+    { r: 0.6, h: 1.24, y: 5.84, c: 0x468c66 },
   ];
   tiers.forEach((tier, index) => {
-    g = new THREE.ConeGeometry(tier.r, tier.h, 9, 2, false);
+    g = new THREE.ConeGeometry(tier.r, tier.h, 12, 2, false);
     g.rotateY(index * 0.35);
     g.translate(0, tier.y, 0);
     parts.push(colorizeTreePart(g, tier.c, 0.22, 20 + index));
   });
-  g = new THREE.ConeGeometry(0.4, 1.0, 8, 1, false);
-  g.translate(0, 6.12, 0);
-  parts.push(colorizeTreePart(g, 0x4c8e64, 0.2, 31));
+  g = new THREE.ConeGeometry(0.38, 1.0, 10, 1, false);
+  g.translate(0, 6.42, 0);
+  parts.push(colorizeTreePart(g, 0x51976e, 0.2, 31));
   const merged = mergeGeometries(parts, false);
   merged.computeVertexNormals();
   return merged;
@@ -6570,6 +6746,64 @@ window.addEventListener('pointerup', (event) => {
 });
 
 // ---------------------------------------------------------------------------
+// Procedural surface variation (no textures): the GLB's grass is literally
+// one flat vertex colour and its asphalt another, so clone those two
+// materials and inject a tiny value-noise shader keyed on model-local XZ
+// (static, so it never swims when the world moves around the VR cockpit).
+// Large patches + fine speckle for grass; subtle speckle for asphalt.
+// Walls/roofs already carry hundreds of varied vertex colours, left alone.
+// ---------------------------------------------------------------------------
+function proceduralSurfaceMaterial(source, kind) {
+  const mat = source.clone();
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vProcXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvProcXZ = position.xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vProcXZ;
+        float procHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float procNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(procHash(i), procHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(procHash(i + vec2(0.0, 1.0)), procHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        ${kind === 'grass' ? `
+        float patch = procNoise(vProcXZ * 0.014) * 0.65 + procNoise(vProcXZ * 0.07) * 0.35;
+        float speckle = procNoise(vProcXZ * 1.4) * 0.6 + procNoise(vProcXZ * 5.0) * 0.4;
+        diffuseColor.rgb *= mix(vec3(0.78, 0.9, 0.66), vec3(1.16, 1.1, 0.8), patch);
+        diffuseColor.rgb *= 0.9 + speckle * 0.2;` : `
+        float patch = procNoise(vProcXZ * 0.03);
+        float speckle = procNoise(vProcXZ * 2.2) * 0.6 + procNoise(vProcXZ * 8.0) * 0.4;
+        diffuseColor.rgb *= (0.92 + patch * 0.14) * (0.88 + speckle * 0.26);
+        diffuseColor.rgb *= vec3(1.03, 1.0, 0.97);`}`);
+  };
+  mat.customProgramCacheKey = () => `proc-${kind}`;
+  return mat;
+}
+
+// Cheap baked-AO feel: darken wall/barrier vertex colours near the ground
+// (height above the sampled surface), fading out by ~3 m up. One pass at
+// load over ~66k vertices; the GLB's own baked shadow mesh does the rest.
+function darkenNearGround(mesh, center, heightAt) {
+  if (!mesh?.geometry?.attributes?.color) return;
+  const pos = mesh.geometry.attributes.position;
+  const col = mesh.geometry.attributes.color;
+  const max = col.array instanceof Uint8Array || col.array instanceof Uint8ClampedArray ? 255 : 1;
+  for (let i = 0; i < pos.count; i += 1) {
+    const h = pos.getY(i) - heightAt(pos.getX(i) - center.x, pos.getZ(i) - center.z);
+    const t = THREE.MathUtils.clamp(h / 3, 0, 1);
+    const f = 0.68 + 0.32 * (t * t * (3 - 2 * t));
+    col.array[i * col.itemSize] = Math.min(max, col.array[i * col.itemSize] * f);
+    col.array[i * col.itemSize + 1] = Math.min(max, col.array[i * col.itemSize + 1] * f);
+    col.array[i * col.itemSize + 2] = Math.min(max, col.array[i * col.itemSize + 2] * f);
+  }
+  col.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
 // Load
 // ---------------------------------------------------------------------------
 async function loadModel() {
@@ -6634,13 +6868,32 @@ async function loadModel() {
   // Everything that asks for the ground (player car, AI cars, cameras) goes through here.
   state.height = { at: (x, z) => surface.at(x, z) ?? baseHeight.at(x, z), base: baseHeight, surface };
 
+  // Fun-light wiring for the neighbourhood: procedural grass/asphalt
+  // variation, ground-contact AO on walls/barriers, and registering every
+  // world material for the per-preset tint (the GLB is unlit, so tinting is
+  // how golden hour / dusk actually reach the houses and streets).
+  const landMesh = model.getObjectByName('land');
+  if (landMesh) landMesh.material = proceduralSurfaceMaterial(landMesh.material, 'grass');
+  const roadsMesh = model.getObjectByName('roads');
+  if (roadsMesh) roadsMesh.material = proceduralSurfaceMaterial(roadsMesh.material, 'asphalt');
+  darkenNearGround(model.getObjectByName('walls'), center, state.height.at);
+  darkenNearGround(model.getObjectByName('barriers'), center, state.height.at);
+  model.traverse((child) => {
+    if (child.isMesh && child.material?.color && !worldTintMats.includes(child.material)) {
+      worldTintMats.push(child.material);
+    }
+  });
+  applyTimeOfDay();
+
   // Lane markings ride on the sampled surface, so they need the height field.
   state.markings = addRoadMarkings(sidecar, state.offset, state.height.at, world);
 
   setStatus('Mapping buildings…', 'Building a collision grid from roofs and water');
   state.solid = buildSolidGrid([state.roofs, state.water], state.bounds, 2);
   state.trees = new TreeField(sidecar?.trees, center, 8);
-  state.mediumTrees = new MediumTreeField(sidecar?.trees, center, world, state.height, 720, 420);
+  // Capacity 660 (was 720) offsets the fuller tree geometry below, keeping
+  // the worst-case instanced triangle total about where it was.
+  state.mediumTrees = new MediumTreeField(sidecar?.trees, center, world, state.height, 660, 420);
   state.boxes = collectBoxes([state.roofs, state.water], state.bounds, 2);
   state.boxIndex = new BoxIndex(state.boxes);
 
@@ -6902,6 +7155,19 @@ function tick() {
       state.mediumTrees.update(camera.position.x, camera.position.z, dt);
     }
   }
+  // Sky dome + stars follow the camera (the world moves around the cockpit
+  // in VR, and orbit can be kilometres out); fog relaxes in orbit/overview
+  // so the whole 1.6 km map never whites out, and tightens back to the
+  // preset's atmospheric range while driving.
+  camera.getWorldPosition(skyGroup.position);
+  const preset = TIME_PRESETS[timePresetIndex];
+  if (state.mode === 'drive') {
+    scene.fog.near = preset.fogNear;
+    scene.fog.far = preset.fogFar;
+  } else {
+    scene.fog.near = Math.max(preset.fogNear, 1100);
+    scene.fog.far = Math.max(preset.fogFar, 5600);
+  }
   renderer.render(scene, camera);
 }
 renderer.setAnimationLoop(tick);
@@ -6925,7 +7191,7 @@ let vrMenuTex = null;
 let vrMenuSignature = '';
 let vrMenuHint = null;
 const VR_MENU_W = 640;
-const VR_MENU_H = 1045;
+const VR_MENU_H = 1108; // header 92 + 16 rows * 63 + padding
 const VR_MENU_HEADER = 92;
 const VR_MENU_ROW = 63;
 
@@ -6939,6 +7205,7 @@ function vrMenuButtons() {
     { id: 'street', label: 'Street level', enabled: true },
     { id: 'reset', label: 'Reset car', enabled: !delivery.onFoot },
     { id: 'pin', label: state.pinWanted ? 'Hide pin' : 'Show pin', enabled: true },
+    { id: 'light', label: `Lighting: ${TIME_PRESETS[timePresetIndex].label}`, enabled: true },
     { id: 'exitDrive', label: 'Exit drive (orbit)', enabled: driving },
     { id: 'exitCar', label: 'Exit car', enabled: delivery.active && !delivery.onFoot && delivery.stage !== 'done' && delivery.stage !== 'offer' },
     { id: 'getInCar', label: 'Get in car', enabled: delivery.active && delivery.onFoot },
@@ -7035,6 +7302,7 @@ function vrMenuAction(id) {
       document.getElementById('btnPin').textContent = state.pinWanted ? 'Hide pin' : 'Show pin';
       updatePinVisibility();
       break;
+    case 'light': cycleTimeOfDay(); break;
     case 'exitDrive': setMode('orbit'); break;
     case 'exitCar': exitCarForDelivery(); break;
     case 'getInCar': enterCarForDelivery(); break;
@@ -7194,6 +7462,7 @@ btnDelivery.onclick = () => {
   else startDelivery();
 };
 if (dlvAgain) dlvAgain.onclick = () => startDelivery();
+document.getElementById('btnLight').onclick = cycleTimeOfDay;
 document.getElementById('btnPin').onclick = () => {
   state.pinWanted = !state.pinWanted;
   document.getElementById('btnPin').textContent = state.pinWanted ? 'Hide pin' : 'Show pin';
