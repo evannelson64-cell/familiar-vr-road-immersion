@@ -20,7 +20,7 @@ mkdir -p "$RUNTIME" "$RUNTIME/.run" "$WWW" "$RUNTIME/traffic"
 rsync -a --delete "$ROOT/assets/" "$WWW/assets/"
 cp "$ROOT"/*.html "$WWW/"
 cp "$ROOT"/*.json "$WWW/"
-cp "$ROOT/yorkville_sample.glb" "$WWW/"
+cp "$ROOT"/*.glb "$WWW/"
 
 # --- traffic + wheel scripts --------------------------------------------------
 rsync -a --delete --exclude '__pycache__' "$ROOT/traffic/" "$RUNTIME/traffic/"

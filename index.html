@@ -29,6 +29,17 @@
   #info .sub { color: #9fb0c3; font-size: 12px; margin-bottom: 9px; }
   #info .hint { color: #c8d6e5; font-size: 12px; }
   #info .hint b { color: #fff; font-weight: 600; }
+  #mapTabs {
+    top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 4px; z-index: 20;
+  }
+  #mapTabs .map-tab {
+    padding: 8px 13px; text-align: center; border-radius: 8px;
+    background: transparent; border-color: transparent; color: #9fb0c3;
+    white-space: nowrap;
+  }
+  #mapTabs .map-tab:hover { background: rgba(255,255,255,.08); color: #eef3f8; }
+  #mapTabs .map-tab.active { background: var(--accent); border-color: #4a8ef8; color: #fff; }
   #buttons { top: 14px; right: 14px; padding: 9px; display: flex; flex-direction: column; gap: 7px; width: 168px; max-height: calc(100vh - 28px); overflow-y: auto; }
   .bind-head { font-size: 11px; font-weight: 800; letter-spacing: .6px; color: #7fd4ff; padding: 6px 4px 0; border-top: 1px solid rgba(255,255,255,.16); margin-top: 2px; }
   #btnBindL, #btnBindR { border-color: rgba(127,212,255,.55); background: rgba(53,214,255,.12); }
@@ -147,6 +158,8 @@
     #driveHud { min-width: 0; width: calc(100vw - 28px); gap: 12px; bottom: 12px; }
     #driveHud .help { display: none; }
     #deliveryPanel { width: 250px; top: 118px; }
+    #mapTabs { top: auto; bottom: 74px; }
+    #mapTabs .map-tab { padding: 7px 9px; font-size: 11px; }
   }
 </style>
 </head>
@@ -154,11 +167,15 @@
 <div id="ui">
   <div id="info" class="panel">
     <h1>Familiar VR Road Immersion</h1>
-    <div class="sub">Tuma Road · Yorkville, IL · 1.6 km sample</div>
+    <div class="sub" id="infoSub">Tuma Road · Yorkville, IL</div>
     <div class="hint">🚀 <a href="dynamic_ai_traffic_demo.html" style="color:#60a5fa; text-decoration:underline; font-weight:600;">Open AI Traffic Playground</a></div>
     <div class="hint" id="hintOrbit"><b>Drag</b> orbit · <b>right-drag</b> pan · <b>scroll</b> zoom · <b>Drive</b> to get in the car</div>
     <div class="hint" id="hintDrive" hidden><b>W/S</b> gas &amp; brake · <b>A/D</b> steer · <b>E</b> interact · <b>F</b> get in car (on foot) · <b>Space</b> handbrake · <b>R</b> reset · <b>Esc</b> exit · <b>C</b> camera · <b>G</b> G29 / keyboard · <b>Q/E</b> turn signals · <b>V</b> door</div>
     <div class="hint" id="hintVR" hidden><b>Quest</b>: <b>Enter VR</b> · grip both wheel handles and turn · <b>right trigger</b> gas · <b>left trigger</b> brake · <b>thumbstick</b> steers · on foot: <b>left stick</b> walk · <b>right stick</b> turn · <b>squeeze grip</b> grab/release bag · <b>A</b> interact · <b>B</b> get in car (on foot) · <b>hold X + stick</b> align seat · <b>Y</b> reseat · on foot <b>X/Y</b> head height · <b>stick-click</b> menu</div>
+  </div>
+  <div id="mapTabs" class="panel" role="tablist" aria-label="Map">
+    <button class="map-tab" data-map="expanded" role="tab">Yorkville · 4 km</button>
+    <button class="map-tab" data-map="sample" role="tab">Original sample · 1.6 km</button>
   </div>
   <div id="buttons" class="panel">
     <button id="btnDrive" class="primary">Drive</button>
@@ -263,6 +280,39 @@ const dlvVerify = document.getElementById('dlvVerify');
 const dlvVerifyBtns = [0, 1, 2].map((i) => document.getElementById(`dlvVerify${i}`));
 const toastEl = document.getElementById('toast');
 const btnDelivery = document.getElementById('btnDelivery');
+
+// ---------------------------------------------------------------------------
+// Map selection: ?map=sample loads the original 1.6 km tile; the default is
+// the expanded 4 km bake. The tabs switch between them (a full reload keeps
+// the geometry, SUMO origin and spawn logic simple and exact).
+// ---------------------------------------------------------------------------
+const MAPS = {
+  expanded: {
+    json: 'yorkville_expanded.json',
+    glb: 'yorkville_expanded.glb',
+    label: 'Tuma Road · Yorkville, IL · 7.7 km² expanded',
+  },
+  sample: {
+    json: 'yorkville_sample.json',
+    glb: 'yorkville_sample.glb',
+    label: 'Tuma Road · Yorkville, IL · 1.6 km original sample',
+  },
+};
+const MAP_KEY = new URLSearchParams(location.search).get('map') === 'sample' ? 'sample' : 'expanded';
+const currentMap = MAPS[MAP_KEY];
+document.getElementById('infoSub').textContent = currentMap.label;
+document.querySelectorAll('#mapTabs .map-tab').forEach((tab) => {
+  const active = tab.dataset.map === MAP_KEY;
+  tab.classList.toggle('active', active);
+  tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  tab.onclick = () => {
+    if (tab.dataset.map === MAP_KEY) return;
+    const url = new URL(location.href);
+    if (tab.dataset.map === 'sample') url.searchParams.set('map', 'sample');
+    else url.searchParams.delete('map');
+    location.href = url.toString();
+  };
+});
 let toastTimer = 0;
 function showToast(text, kind = '') {
   toastEl.textContent = text;
@@ -13131,14 +13181,14 @@ function darkenNearGround(mesh, center, heightAt) {
 // Load
 // ---------------------------------------------------------------------------
 async function loadModel() {
-  setStatus('Loading Yorkville…', 'Fetching the model and street data');
+  setStatus(`Loading ${MAP_KEY === 'sample' ? 'original sample' : 'expanded Yorkville'}…`, 'Fetching the model and street data');
   const [sidecar, gltf] = await Promise.all([
-    fetch('yorkville_sample.json', { cache: 'no-cache' })
+    fetch(currentMap.json, { cache: 'no-cache' })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     new Promise((resolve, reject) => {
       new GLTFLoader().load(
-        'yorkville_sample.glb',
+        currentMap.glb,
         resolve,
         (ev) => {
           if (ev.total) {
