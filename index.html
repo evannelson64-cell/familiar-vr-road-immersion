@@ -300,6 +300,11 @@ const MAPS = {
 };
 const MAP_KEY = new URLSearchParams(location.search).get('map') === 'sample' ? 'sample' : 'expanded';
 const currentMap = MAPS[MAP_KEY];
+// The running SUMO bridge serves the expanded network, whose coordinates are
+// expressed relative to the expanded sidecar's origin. When the original
+// sample tile is shown, shift streamed traffic into the sample's frame.
+const EXPANDED_ORIGIN = { lat: 41.6503491, lon: -88.41145545 };
+let sumoShift = { x: 0, z: 0 };
 document.getElementById('infoSub').textContent = currentMap.label;
 document.querySelectorAll('#mapTabs .map-tab').forEach((tab) => {
   const active = tab.dataset.map === MAP_KEY;
@@ -1063,8 +1068,10 @@ function updateAiTraffic(dt) {
   const now = performance.now();
   if (AI.connected && AI.ws?.readyState === 1 && state.mode === 'drive' && now - aiLastPose > 100) {
     aiLastPose = now;
+    const px = car.x + state.offset.x - sumoShift.x;
+    const pz = car.z + state.offset.z - sumoShift.z;
     AI.ws.send(JSON.stringify({ p: [
-      +(car.x + state.offset.x).toFixed(2), +(car.z + state.offset.z).toFixed(2),
+      +px.toFixed(2), +(-pz).toFixed(2),
       +car.yaw.toFixed(3), +car.speed.toFixed(2),
     ] }));
   }
@@ -1076,8 +1083,8 @@ function updateAiTraffic(dt) {
   const ranked = [];
   for (const rec of aiCars.values()) {
     if (!rec.target) continue;
-    const dx = rec.target.sx - cx - car.x;
-    const dz = -rec.target.sy - cz - car.z;
+    const dx = rec.target.sx + sumoShift.x - cx - car.x;
+    const dz = -(rec.target.sy - sumoShift.z) - cz - car.z;
     ranked.push({ rec, d2: dx * dx + dz * dz });
   }
   ranked.sort((a, b) => a.d2 - b.d2);
@@ -1086,8 +1093,8 @@ function updateAiTraffic(dt) {
     if (!rec.target) { rec.mesh.visible = false; continue; }
     if (!shown.has(rec)) { rec.mesh.visible = false; rec.seen = false; continue; }
     const t = rec.target;
-    const tx = t.sx - cx;
-    const tz = -t.sy - cz;
+    const tx = t.sx + sumoShift.x - cx;
+    const tz = -(t.sy - sumoShift.z) - cz;
     const yaw = -t.ang * Math.PI / 180;
     // Centre each body behind SUMO's front-bumper reference point using its
     // own measured half-length, so nose and tail line up with the sim car.
@@ -13205,6 +13212,15 @@ async function loadModel() {
   ]);
 
   state.sidecar = sidecar;
+  if (MAP_KEY === 'sample' && sidecar?.origin) {
+    const latRef = sidecar.origin.lat * Math.PI / 180;
+    sumoShift = {
+      x: (EXPANDED_ORIGIN.lon - sidecar.origin.lon) * M_PER_DEG_LAT * Math.cos(latRef),
+      z: (sidecar.origin.lat - EXPANDED_ORIGIN.lat) * M_PER_DEG_LAT,
+    };
+  } else {
+    sumoShift = { x: 0, z: 0 };
+  }
   const model = gltf.scene;
   state.model = model;
   const box = new THREE.Box3().setFromObject(model);
