@@ -6997,7 +6997,7 @@ function makeAsphaltTexture() {
   canvas.width = S; canvas.height = S;
   const ctx = canvas.getContext('2d');
   const rnd = mulberry32(0xa59a17 ^ 0x5eed);
-  ctx.fillStyle = 'rgb(121,123,127)';
+  ctx.fillStyle = 'rgb(112,114,119)';
   ctx.fillRect(0, 0, S, S);
   // Large soft tonal patches (patched / weathered areas).
   for (let i = 0; i < 90; i += 1) {
@@ -7005,8 +7005,8 @@ function makeAsphaltTexture() {
     const rx = 30 + rnd() * 110; const ry = rx * (0.4 + rnd() * 0.6);
     const dark = rnd() < 0.55;
     ctx.fillStyle = dark
-      ? `rgba(88,90,96,${0.05 + rnd() * 0.09})`
-      : `rgba(152,150,144,${0.04 + rnd() * 0.07})`;
+      ? `rgba(64,66,72,${0.14 + rnd() * 0.2})`
+      : `rgba(168,164,154,${0.1 + rnd() * 0.16})`;
     drawWrapped(ctx, S, () => {
       ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rnd() * 3, 0, 7); ctx.fill();
     });
@@ -7015,14 +7015,14 @@ function makeAsphaltTexture() {
   for (let i = 0; i < 7; i += 1) {
     const x = rnd() * S; const y = rnd() * S;
     const w = 60 + rnd() * 160; const h = 14 + rnd() * 30; const a = rnd() * Math.PI;
-    ctx.fillStyle = `rgba(74,76,82,${0.1 + rnd() * 0.08})`;
+    ctx.fillStyle = `rgba(52,54,60,${0.28 + rnd() * 0.2})`;
     drawWrapped(ctx, S, () => {
       ctx.save(); ctx.translate(x, y); ctx.rotate(a);
       ctx.fillRect(-w / 2, -h / 2, w, h); ctx.restore();
     });
   }
   // Hairline cracks: short random walks.
-  ctx.strokeStyle = 'rgba(58,60,66,0.4)';
+  ctx.strokeStyle = 'rgba(38,40,46,0.75)';
   for (let i = 0; i < 16; i += 1) {
     let x = rnd() * S; let y = rnd() * S; let a = rnd() * Math.PI * 2;
     const pts = [[x, y]];
@@ -7033,7 +7033,7 @@ function makeAsphaltTexture() {
       y += Math.sin(a) * (6 + rnd() * 14);
       pts.push([x, y]);
     }
-    ctx.lineWidth = 0.8 + rnd() * 0.9;
+    ctx.lineWidth = 1.4 + rnd() * 1.6;
     drawWrapped(ctx, S, () => {
       ctx.beginPath();
       pts.forEach(([px, py], j) => (j ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
@@ -7043,8 +7043,8 @@ function makeAsphaltTexture() {
   // Aggregate stones: thousands of small light/dark chips, a few larger.
   for (let i = 0; i < 9500; i += 1) {
     const x = rnd() * S; const y = rnd() * S;
-    const r = 0.6 + rnd() * 1.7;
-    const v = 72 + Math.floor(rnd() * 96); // 72..167 multiplier value
+    const r = 1.0 + rnd() * 2.6;
+    const v = 44 + Math.floor(rnd() * 168); // 44..211, wide multiplier range
     const warm = rnd() < 0.18;
     ctx.fillStyle = warm
       ? `rgba(${v + 14},${v + 4},${v - 12},${0.5 + rnd() * 0.5})`
@@ -7055,8 +7055,8 @@ function makeAsphaltTexture() {
   }
   for (let i = 0; i < 650; i += 1) {
     const x = rnd() * S; const y = rnd() * S;
-    const r = 2.2 + rnd() * 2.6;
-    const v = 84 + Math.floor(rnd() * 76);
+    const r = 3.2 + rnd() * 4.2;
+    const v = 56 + Math.floor(rnd() * 140);
     ctx.fillStyle = `rgba(${v},${v + 2},${v + 6},${0.45 + rnd() * 0.4})`;
     drawWrapped(ctx, S, () => {
       ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.7, rnd() * 3, 0, 7); ctx.fill();
@@ -7076,7 +7076,7 @@ function makeGrassTexture() {
   const ctx = canvas.getContext('2d');
   const rnd = mulberry32(0x6a55eed);
   // Multiplier base: deepens red/blue, keeps green, over the vertex colour.
-  ctx.fillStyle = 'rgb(104,127,80)';
+  ctx.fillStyle = 'rgb(92,122,66)';
   ctx.fillRect(0, 0, S, S);
   // Patchy lawn tones: yellow-green dry areas and deep green lush areas.
   for (let i = 0; i < 110; i += 1) {
@@ -7084,8 +7084,8 @@ function makeGrassTexture() {
     const rx = 26 + rnd() * 100; const ry = rx * (0.4 + rnd() * 0.6);
     const dry = rnd() < 0.45;
     ctx.fillStyle = dry
-      ? `rgba(150,146,84,${0.06 + rnd() * 0.1})`
-      : `rgba(70,104,58,${0.06 + rnd() * 0.11})`;
+      ? `rgba(168,158,78,${0.18 + rnd() * 0.22})`
+      : `rgba(44,88,40,${0.18 + rnd() * 0.24})`;
     drawWrapped(ctx, S, () => {
       ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rnd() * 3, 0, 7); ctx.fill();
     });
@@ -7093,23 +7093,23 @@ function makeGrassTexture() {
   // Soil flecks showing through.
   for (let i = 0; i < 1600; i += 1) {
     const x = rnd() * S; const y = rnd() * S; const r = 0.7 + rnd() * 1.8;
-    ctx.fillStyle = `rgba(86,74,52,${0.25 + rnd() * 0.4})`;
+    ctx.fillStyle = `rgba(74,60,38,${0.4 + rnd() * 0.45})`;
     drawWrapped(ctx, S, () => {
       ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.7, rnd() * 3, 0, 7); ctx.fill();
     });
   }
   // Blade strokes: short leaning strokes in a spread of greens.
   const palette = [
-    'rgba(88,132,62,', 'rgba(108,152,70,', 'rgba(128,168,78,',
-    'rgba(74,116,54,', 'rgba(148,172,84,', 'rgba(96,140,84,',
+    'rgba(56,112,40,', 'rgba(84,146,52,', 'rgba(122,176,66,',
+    'rgba(38,92,34,', 'rgba(158,186,80,', 'rgba(70,132,72,',
   ];
   ctx.lineCap = 'round';
   for (let i = 0; i < 15000; i += 1) {
     const x = rnd() * S; const y = rnd() * S;
-    const len = 3.5 + rnd() * 6;
+    const len = 5 + rnd() * 9;
     const lean = (rnd() - 0.5) * 4;
     ctx.strokeStyle = `${palette[Math.floor(rnd() * palette.length)]}${0.45 + rnd() * 0.5})`;
-    ctx.lineWidth = 0.8 + rnd() * 0.9;
+    ctx.lineWidth = 1.3 + rnd() * 1.4;
     drawWrapped(ctx, S, () => {
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + lean, y - len); ctx.stroke();
     });
@@ -7139,11 +7139,25 @@ function proceduralSurfaceMaterial(source, kind) {
   const mat = source.clone();
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSurfaceTex = { value: kind === 'grass' ? grassTex : asphaltTex };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vProcXZ;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvProcXZ = position.xz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
+    // Fail loudly in the console if a Three upgrade renames a chunk, rather
+    // than silently shipping flat surfaces (chunk names verified against
+    // three@0.160.0: common / begin_vertex / color_fragment all exist in
+    // MeshBasicMaterial, which is what KHR_materials_unlit loads as).
+    const inject = (src, chunk, code) => {
+      if (!src.includes(chunk)) {
+        console.warn(`[surface-tex] chunk ${chunk} not found; ${kind} texture disabled`);
+        return src;
+      }
+      return src.replace(chunk, code);
+    };
+    // Model-local XZ, recentred near the map middle: raw GLB coords run to
+    // about -2500..1500 m, and large varying values lose interpolation
+    // precision on mobile GPUs, which blurs the texture to a flat average.
+    shader.vertexShader = inject(shader.vertexShader, '#include <common>',
+      '#include <common>\nvarying vec2 vProcXZ;');
+    shader.vertexShader = inject(shader.vertexShader, '#include <begin_vertex>',
+      '#include <begin_vertex>\nvProcXZ = position.xz + vec2(1707.0, -670.0);');
+    shader.fragmentShader = inject(shader.fragmentShader, '#include <common>', `#include <common>
         varying vec2 vProcXZ;
         uniform sampler2D uSurfaceTex;
         float procHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -7152,27 +7166,31 @@ function proceduralSurfaceMaterial(source, kind) {
           f = f * f * (3.0 - 2.0 * f);
           return mix(mix(procHash(i), procHash(i + vec2(1.0, 0.0)), f.x),
                      mix(procHash(i + vec2(0.0, 1.0)), procHash(i + vec2(1.0, 1.0)), f.x), f.y);
-        }`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
+        }`);
+    shader.fragmentShader = inject(shader.fragmentShader, '#include <color_fragment>', `#include <color_fragment>
         ${kind === 'grass' ? `
-        // Grass image every 16 m, blended with a rotated 27 m sample so
-        // the tile repeat never lines up visibly; large lawn patches on top.
-        vec3 gTex = mix(texture2D(uSurfaceTex, vProcXZ / 16.0).rgb,
-                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 27.0 + 0.41).rgb,
-                        0.4);
-        diffuseColor.rgb *= gTex * 2.0;
-        float patch = procNoise(vProcXZ * 0.014) * 0.65 + procNoise(vProcXZ * 0.07) * 0.35;
-        diffuseColor.rgb *= mix(vec3(0.86, 0.94, 0.76), vec3(1.1, 1.06, 0.84), patch);` : `
-        // Asphalt image every 32 m (a long stretch), blended with a
-        // rotated 53 m sample to break repetition; slow tonal drift on top.
-        vec3 aTex = mix(texture2D(uSurfaceTex, vProcXZ / 32.0).rgb,
-                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 53.0 + 0.37).rgb,
+        // Grass image every 6.5 m (blades readable from the car), blended
+        // with a rotated 15 m sample so the repeat never lines up; strong
+        // contrast curve so it survives mip averaging + ACES tone mapping.
+        vec3 gTex = mix(texture2D(uSurfaceTex, vProcXZ / 6.5).rgb,
+                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 15.0 + 0.41).rgb,
                         0.35);
-        diffuseColor.rgb *= aTex * 2.0;
+        vec3 gMul = clamp(0.85 + (gTex * 2.0 - 0.85) * 1.6, 0.25, 1.9);
+        diffuseColor.rgb *= gMul;
+        float patch = procNoise(vProcXZ * 0.014) * 0.65 + procNoise(vProcXZ * 0.07) * 0.35;
+        diffuseColor.rgb *= mix(vec3(0.78, 0.9, 0.66), vec3(1.18, 1.1, 0.86), patch);` : `
+        // Asphalt image every 10 m (aggregate stones readable from the
+        // car), blended with a rotated 23 m sample to break repetition;
+        // strong contrast curve so it survives mip averaging + ACES.
+        vec3 aTex = mix(texture2D(uSurfaceTex, vProcXZ / 10.0).rgb,
+                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 23.0 + 0.37).rgb,
+                        0.3);
+        vec3 aMul = clamp(0.5 + (aTex * 2.0 - 0.5) * 1.75, 0.2, 2.0);
+        diffuseColor.rgb *= aMul;
         float patch = procNoise(vProcXZ * 0.016);
-        diffuseColor.rgb *= (0.93 + patch * 0.13) * vec3(1.02, 1.0, 0.98);`}`);
+        diffuseColor.rgb *= (0.86 + patch * 0.26) * vec3(1.02, 1.0, 0.98);`}`);
   };
-  mat.customProgramCacheKey = () => `surftex-${kind}`;
+  mat.customProgramCacheKey = () => `surftex2-${kind}`;
   return mat;
 }
 
