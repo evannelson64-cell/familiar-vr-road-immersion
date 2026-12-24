@@ -381,7 +381,7 @@ How they are aligned and kept VR-friendly:
   traffic section in `index.html` control the random body/paint selection
   (saloon 28%, hatchback 20%, SUV 28%, pickup 14%, van 10%).
 - **Traffic pace** — on startup the bridge scales the routes' `car` vehicle type
-  max speed and speed factor by 1.8× (`--traffic-speed-scale 1.8`, wired into
+  max speed and speed factor by 2.4× (`--traffic-speed-scale 2.4`, wired into
   `launch.sh`). Only route-defined AI types are changed; SUMO defaults and the
   player's `ego` type stay untouched.
 - **Steering response** — `CAR.steerGain = 1.5` multiplies the physics yaw
