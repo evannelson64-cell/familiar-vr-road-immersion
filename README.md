@@ -685,7 +685,8 @@ VR menu, remembered between sessions) with a gradient sky dome, sun glow,
 horizon fog, ACES tone mapping and a per-preset tint on the unlit world.
 Asphalt and grass now use real CC0 photo textures (Poly Haven Asphalt 02,
 ambientCG Grass004; see Credits) embedded in the page and mapped by ground
-position — roads at a 6 m repeat, lawns (land plus the base terrain, which
-is most of the visible grass) at 5 m — plus instanced low-poly grass tufts
+position — roads at a 7.5 m repeat, lawns (land plus the base terrain, which
+is most of the visible grass) at 3.5 m, grass photo saturation/contrast
+boosted so it does not read flat olive — plus instanced low-poly grass tufts
 that sway in the wind and only grow on lawn (never through roads, sidewalks
 or houses).
