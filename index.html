@@ -6997,7 +6997,7 @@ function makeAsphaltTexture() {
   canvas.width = S; canvas.height = S;
   const ctx = canvas.getContext('2d');
   const rnd = mulberry32(0xa59a17 ^ 0x5eed);
-  ctx.fillStyle = 'rgb(112,114,119)';
+  ctx.fillStyle = 'rgb(84,86,92)';
   ctx.fillRect(0, 0, S, S);
   // Large soft tonal patches (patched / weathered areas).
   for (let i = 0; i < 90; i += 1) {
@@ -7006,7 +7006,7 @@ function makeAsphaltTexture() {
     const dark = rnd() < 0.55;
     ctx.fillStyle = dark
       ? `rgba(64,66,72,${0.14 + rnd() * 0.2})`
-      : `rgba(168,164,154,${0.1 + rnd() * 0.16})`;
+      : `rgba(150,152,158,${0.1 + rnd() * 0.16})`;
     drawWrapped(ctx, S, () => {
       ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rnd() * 3, 0, 7); ctx.fill();
     });
@@ -7044,7 +7044,7 @@ function makeAsphaltTexture() {
   for (let i = 0; i < 9500; i += 1) {
     const x = rnd() * S; const y = rnd() * S;
     const r = 1.0 + rnd() * 2.6;
-    const v = 44 + Math.floor(rnd() * 168); // 44..211, wide multiplier range
+    const v = 40 + Math.floor(rnd() * 176); // 40..215, wide chip range
     const warm = rnd() < 0.18;
     ctx.fillStyle = warm
       ? `rgba(${v + 14},${v + 4},${v - 12},${0.5 + rnd() * 0.5})`
@@ -7066,6 +7066,7 @@ function makeAsphaltTexture() {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -7075,8 +7076,8 @@ function makeGrassTexture() {
   canvas.width = S; canvas.height = S;
   const ctx = canvas.getContext('2d');
   const rnd = mulberry32(0x6a55eed);
-  // Multiplier base: deepens red/blue, keeps green, over the vertex colour.
-  ctx.fillStyle = 'rgb(92,122,66)';
+  // Base lawn colour (texture is the map; vertex colour normalised).
+  ctx.fillStyle = 'rgb(108,142,74)';
   ctx.fillRect(0, 0, S, S);
   // Patchy lawn tones: yellow-green dry areas and deep green lush areas.
   for (let i = 0; i < 110; i += 1) {
@@ -7128,70 +7129,52 @@ function makeGrassTexture() {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 let asphaltTex = null;
 let grassTex = null;
-function proceduralSurfaceMaterial(source, kind) {
+// Standard Three.js texture path (material.map + generated UVs). The
+// previous onBeforeCompile shader injection rendered flat in-headset and
+// in browser screenshots despite correct chunk names, so it is gone: a
+// map cannot silently fail. UVs come from model-local XZ, so the texture
+// is static in VR. Vertex colours are normalised to white first: the
+// GLB roads colour is near-black (0.07) and land is mid-green, and
+// map x vertexColour would crush the texture to flat dark. Per-preset
+// tint still multiplies via mat.color (worldTintMats).
+function applySurfaceTexture(mesh, kind) {
+  if (!mesh?.geometry?.attributes?.position) return;
   if (!asphaltTex) asphaltTex = makeAsphaltTexture();
   if (!grassTex) grassTex = makeGrassTexture();
-  const mat = source.clone();
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uSurfaceTex = { value: kind === 'grass' ? grassTex : asphaltTex };
-    // Fail loudly in the console if a Three upgrade renames a chunk, rather
-    // than silently shipping flat surfaces (chunk names verified against
-    // three@0.160.0: common / begin_vertex / color_fragment all exist in
-    // MeshBasicMaterial, which is what KHR_materials_unlit loads as).
-    const inject = (src, chunk, code) => {
-      if (!src.includes(chunk)) {
-        console.warn(`[surface-tex] chunk ${chunk} not found; ${kind} texture disabled`);
-        return src;
+  const repeat = kind === 'grass' ? 6.5 : 9.5; // metres per tile
+  const pos = mesh.geometry.attributes.position;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i += 1) {
+    // Recentred near map middle so UV magnitudes stay moderate.
+    uv[i * 2] = (pos.getX(i) + 1707) / repeat;
+    uv[i * 2 + 1] = (pos.getZ(i) - 670) / repeat;
+  }
+  mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const col = mesh.geometry.attributes.color;
+  if (col) {
+    const max = col.array instanceof Uint8Array || col.array instanceof Uint8ClampedArray ? 255 : 1;
+    // Normalise by the dominant colour so relative variation survives
+    // but the texture is not multiplied down to invisibility.
+    const base = [col.getX(0) / max, col.getY(0) / max, col.getZ(0) / max];
+    for (let i = 0; i < col.count; i += 1) {
+      for (let c = 0; c < 3; c += 1) {
+        const v = base[c] > 0.001 ? col.array[i * col.itemSize + c] / (base[c] * max) : 1;
+        col.array[i * col.itemSize + c] = Math.min(max, v * max);
       }
-      return src.replace(chunk, code);
-    };
-    // Model-local XZ, recentred near the map middle: raw GLB coords run to
-    // about -2500..1500 m, and large varying values lose interpolation
-    // precision on mobile GPUs, which blurs the texture to a flat average.
-    shader.vertexShader = inject(shader.vertexShader, '#include <common>',
-      '#include <common>\nvarying vec2 vProcXZ;');
-    shader.vertexShader = inject(shader.vertexShader, '#include <begin_vertex>',
-      '#include <begin_vertex>\nvProcXZ = position.xz + vec2(1707.0, -670.0);');
-    shader.fragmentShader = inject(shader.fragmentShader, '#include <common>', `#include <common>
-        varying vec2 vProcXZ;
-        uniform sampler2D uSurfaceTex;
-        float procHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-        float procNoise(vec2 p) {
-          vec2 i = floor(p); vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(mix(procHash(i), procHash(i + vec2(1.0, 0.0)), f.x),
-                     mix(procHash(i + vec2(0.0, 1.0)), procHash(i + vec2(1.0, 1.0)), f.x), f.y);
-        }`);
-    shader.fragmentShader = inject(shader.fragmentShader, '#include <color_fragment>', `#include <color_fragment>
-        ${kind === 'grass' ? `
-        // Grass image every 6.5 m (blades readable from the car), blended
-        // with a rotated 15 m sample so the repeat never lines up; strong
-        // contrast curve so it survives mip averaging + ACES tone mapping.
-        vec3 gTex = mix(texture2D(uSurfaceTex, vProcXZ / 6.5).rgb,
-                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 15.0 + 0.41).rgb,
-                        0.35);
-        vec3 gMul = clamp(0.85 + (gTex * 2.0 - 0.85) * 1.6, 0.25, 1.9);
-        diffuseColor.rgb *= gMul;
-        float patch = procNoise(vProcXZ * 0.014) * 0.65 + procNoise(vProcXZ * 0.07) * 0.35;
-        diffuseColor.rgb *= mix(vec3(0.78, 0.9, 0.66), vec3(1.18, 1.1, 0.86), patch);` : `
-        // Asphalt image every 10 m (aggregate stones readable from the
-        // car), blended with a rotated 23 m sample to break repetition;
-        // strong contrast curve so it survives mip averaging + ACES.
-        vec3 aTex = mix(texture2D(uSurfaceTex, vProcXZ / 10.0).rgb,
-                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 23.0 + 0.37).rgb,
-                        0.3);
-        vec3 aMul = clamp(0.5 + (aTex * 2.0 - 0.5) * 1.75, 0.2, 2.0);
-        diffuseColor.rgb *= aMul;
-        float patch = procNoise(vProcXZ * 0.016);
-        diffuseColor.rgb *= (0.86 + patch * 0.26) * vec3(1.02, 1.0, 0.98);`}`);
-  };
-  mat.customProgramCacheKey = () => `surftex2-${kind}`;
-  return mat;
+    }
+    col.needsUpdate = true;
+  }
+  const mat = mesh.material.clone();
+  mat.map = kind === 'grass' ? grassTex : asphaltTex;
+  mat.vertexColors = true;
+  mat.needsUpdate = true;
+  mesh.material = mat;
 }
 
 // Cheap baked-AO feel: darken wall/barrier vertex colours near the ground
@@ -7283,9 +7266,9 @@ async function loadModel() {
   // world material for the per-preset tint (the GLB is unlit, so tinting is
   // how golden hour / dusk actually reach the houses and streets).
   const landMesh = model.getObjectByName('land');
-  if (landMesh) landMesh.material = proceduralSurfaceMaterial(landMesh.material, 'grass');
+  applySurfaceTexture(landMesh, 'grass');
   const roadsMesh = model.getObjectByName('roads');
-  if (roadsMesh) roadsMesh.material = proceduralSurfaceMaterial(roadsMesh.material, 'asphalt');
+  applySurfaceTexture(roadsMesh, 'asphalt');
   darkenNearGround(model.getObjectByName('walls'), center, state.height.at);
   darkenNearGround(model.getObjectByName('barriers'), center, state.height.at);
   model.traverse((child) => {
