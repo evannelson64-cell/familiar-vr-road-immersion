@@ -699,13 +699,22 @@ boosted so it does not read flat olive — plus instanced low-poly grass tufts
 that sway in the wind and only grow on lawn (never through roads, sidewalks
 or houses).
 
-Car extras: synthesized WebAudio engine sound responsive to throttle/speed
-(mute in web panel + VR menu, remembered), max throttle 1.5x (accel
-13.5 m/s^2, top speed 30 m/s), opening driver door (V key, web/VR menu
-button, left-hand squeeze near the handle in VR, auto open/close on
-exit/enter car), turn signals (Q/E, VR right-stick-click cycle, VR menu,
-exterior + dash blinkers, click sound, auto-cancel after a turn) with
-press-to-bind G29/gamepad calibration in the web panel (saved in
-localStorage, defaults pad buttons 4/5). The always-on navigation dash
-screen (and the cabin model's dash-screen glow) is removed; the TumaDash
-tablet stays.
+Car extras: engine sound from real CC0 recordings (FreeCarSoundsGaming
+via Freesound: Muscle_Idle 535038, Revving 535041, Revving_2 535040;
+trimmed, loop-crossfaded, level-matched, embedded in the page) crossfaded
+and pitch-tracked by RPM through a simple 5-gear model, with starter
+crank, lift-off exhaust burble, intake/wind noise, and a master
+compressor (mute in web panel + VR menu, remembered); max throttle 1.5x
+(accel 13.5 m/s^2, top speed 30 m/s); opening driver door (V key, web/VR
+menu button, left-hand squeeze near the handle in VR, auto open/close on
+exit/enter car, latch + thunk sound); turn signals (Q/E, VR
+right-stick-click cycle, VR menu, exterior + dash blinkers, click sound,
+auto-cancel after a turn) with press-to-bind G29/gamepad calibration in
+the web panel's "Turn signals · G29" section AND in the VR menu (saved in
+localStorage, defaults pad buttons 4/5). G29 buttons already arrive via
+the existing bridge: `traffic/wheel_client.py` sends a button bitmask,
+`traffic/sumo_bridge.py` relays it, and the page reads `wheelIn.btn` — no
+bridge change needed, just `launch.sh` running on the Mac (wheel in PS3
+mode); the panel shows live G29 connection status. The always-on
+navigation dash screen (and the cabin model's dash-screen glow) is
+removed; the TumaDash tablet stays.
