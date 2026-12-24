@@ -1709,6 +1709,215 @@ class MediumTreeField {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Low-poly grass tufts: one instanced mesh of little crossed-blade tufts
+// scattered on a stable jittered grid around the player (like the trees,
+// parented to `world` so VR recentring carries them with the neighbourhood).
+// Placement is decided by a rasterised mask: cells whose topmost surface is
+// the `land` mesh are grass; roads, paths, walks, kerbs, water and roofs
+// painted over it block tufts, so they never sprout through asphalt,
+// sidewalks, driveways or houses. Tufts shrink toward the edge of their
+// radius so recycling never pops, and sway gently in the vertex shader.
+// ---------------------------------------------------------------------------
+class GrassMask {
+  constructor(bounds, step = 1.25) {
+    this.step = step;
+    this.minX = bounds.minX;
+    this.minZ = bounds.minZ;
+    this.nx = Math.ceil((bounds.maxX - bounds.minX) / step) + 1;
+    this.nz = Math.ceil((bounds.maxZ - bounds.minZ) / step) + 1;
+    this.data = new Uint8Array(this.nx * this.nz);
+  }
+  addMesh(mesh, value) {
+    if (!mesh) return;
+    mesh.updateMatrixWorld(true);
+    const pos = mesh.geometry.attributes.position;
+    const idx = mesh.geometry.index;
+    const count = idx ? idx.count : pos.count;
+    const get = (n) => (idx ? idx.getX(n) : n);
+    const { step, minX, minZ, nx, nz, data } = this;
+    const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3();
+    for (let i = 0; i + 2 < count; i += 3) {
+      a.fromBufferAttribute(pos, get(i)).applyMatrix4(mesh.matrixWorld);
+      b.fromBufferAttribute(pos, get(i + 1)).applyMatrix4(mesh.matrixWorld);
+      c.fromBufferAttribute(pos, get(i + 2)).applyMatrix4(mesh.matrixWorld);
+      const ix0 = Math.max(0, Math.floor((Math.min(a.x, b.x, c.x) - minX) / step));
+      const ix1 = Math.min(nx - 1, Math.ceil((Math.max(a.x, b.x, c.x) - minX) / step));
+      const iz0 = Math.max(0, Math.floor((Math.min(a.z, b.z, c.z) - minZ) / step));
+      const iz1 = Math.min(nz - 1, Math.ceil((Math.max(a.z, b.z, c.z) - minZ) / step));
+      for (let iz = iz0; iz <= iz1; iz += 1) {
+        const pz = minZ + (iz + 0.5) * step;
+        for (let ix = ix0; ix <= ix1; ix += 1) {
+          const px = minX + (ix + 0.5) * step;
+          if (pointInTriangle(px, pz, a.x, a.z, b.x, b.z, c.x, c.z)) {
+            data[iz * nx + ix] = value;
+          }
+        }
+      }
+    }
+  }
+  /** True only if the 2x2 cells around (x,z) are all grass: keeps tufts
+   *  a step away from road/sidewalk edges instead of half on the kerb. */
+  clearAt(x, z) {
+    const fx = (x - this.minX) / this.step - 0.5;
+    const fz = (z - this.minZ) / this.step - 0.5;
+    const ix = Math.floor(fx); const iz = Math.floor(fz);
+    if (ix < 0 || iz < 0 || ix >= this.nx - 1 || iz >= this.nz - 1) return false;
+    const d = this.data; const nx = this.nx;
+    return d[iz * nx + ix] === 1 && d[iz * nx + ix + 1] === 1
+      && d[(iz + 1) * nx + ix] === 1 && d[(iz + 1) * nx + ix + 1] === 1;
+  }
+}
+
+// One tuft: five tapered blades leaning outward, vertex-coloured from a
+// dark base to a sunlit tip. 5 blades x 3 tris = 15 tris per tuft.
+function makeGrassTuftGeometry() {
+  const positions = [];
+  const colors = [];
+  const normals = [];
+  const base = new THREE.Color(0x2f5c26);
+  const tip = new THREE.Color(0x7fb84e);
+  const mid = base.clone().lerp(tip, 0.55);
+  const push = (x, y, z, col) => {
+    positions.push(x, y, z);
+    colors.push(col.r, col.g, col.b);
+    normals.push(0, 1, 0); // up normals: even, lawn-like lighting
+  };
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2 + 0.4;
+    const dx = Math.cos(a); const dz = Math.sin(a);
+    const px = -dz; const pz = dx; // blade width direction
+    const lean = 0.1 + (i % 3) * 0.035;
+    const h = 0.3 + (i % 2) * 0.07;
+    const w0 = 0.045; const w1 = 0.026;
+    const bx = dx * 0.03; const bz = dz * 0.03;
+    const mx = dx * (0.03 + lean * 0.55); const mz = dz * (0.03 + lean * 0.55);
+    const tx = dx * (0.03 + lean); const tz = dz * (0.03 + lean);
+    // Lower quad (two tris) + tip triangle.
+    push(bx - px * w0, 0, bz - pz * w0, base);
+    push(bx + px * w0, 0, bz + pz * w0, base);
+    push(mx + px * w1, h * 0.62, mz + pz * w1, mid);
+    push(bx - px * w0, 0, bz - pz * w0, base);
+    push(mx + px * w1, h * 0.62, mz + pz * w1, mid);
+    push(mx - px * w1, h * 0.62, mz - pz * w1, mid);
+    push(mx - px * w1, h * 0.62, mz - pz * w1, mid);
+    push(mx + px * w1, h * 0.62, mz + pz * w1, mid);
+    push(tx, h, tz, tip);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return geo;
+}
+
+class GrassTuftField {
+  constructor(parent, heightAt, mask, capacity = 3500, radius = 42) {
+    this.capacity = capacity;
+    this.radius = radius;
+    this.heightAt = heightAt;
+    this.mask = mask;
+    this.lastX = NaN;
+    this.lastZ = NaN;
+    this.time = 0;
+    this.count = 0;
+    const geometry = makeGrassTuftGeometry();
+    this.trianglesPerTuft = geometry.attributes.position.count / 3;
+    const material = new THREE.MeshLambertMaterial({
+      vertexColors: true, side: THREE.DoubleSide,
+    });
+    // Gentle wind sway, bending by height squared so bases stay planted.
+    // Phase comes from the instance position, so neighbouring tufts move
+    // together like a gust crossing the lawn. Calm amplitude on purpose.
+    this.timeUniform = { value: 0 };
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uGrassTime = this.timeUniform;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uGrassTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            float swayPhase = instanceMatrix[3].x * 0.35 + instanceMatrix[3].z * 0.27;
+            float bend = transformed.y * transformed.y * 0.55;
+            transformed.x += sin(uGrassTime * 1.6 + swayPhase) * bend * 0.16;
+            transformed.z += cos(uGrassTime * 1.25 + swayPhase * 1.3) * bend * 0.1;
+          #endif`);
+    };
+    material.customProgramCacheKey = () => 'grass-tufts';
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    this.mesh.frustumCulled = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.count = 0;
+    parent.add(this.mesh);
+    this._candidates = [];
+    this._matrix = new THREE.Matrix4();
+    this._quat = new THREE.Quaternion();
+    this._pos = new THREE.Vector3();
+    this._scale = new THREE.Vector3();
+    this._up = new THREE.Vector3(0, 1, 0);
+  }
+
+  update(x, z, dt = 0, active = true) {
+    this.time += dt;
+    this.timeUniform.value = this.time;
+    this.mesh.visible = active;
+    if (!active) return;
+    const moved = !Number.isFinite(this.lastX)
+      || Math.hypot(x - this.lastX, z - this.lastZ) > 6;
+    if (!moved) return;
+    this.lastX = x; this.lastZ = z;
+    const R = this.radius;
+    const cell = 1.15;
+    const cand = this._candidates;
+    cand.length = 0;
+    const ix0 = Math.floor((x - R) / cell); const ix1 = Math.ceil((x + R) / cell);
+    const iz0 = Math.floor((z - R) / cell); const iz1 = Math.ceil((z + R) / cell);
+    for (let iz = iz0; iz <= iz1; iz += 1) {
+      for (let ix = ix0; ix <= ix1; ix += 1) {
+        // Stable hash per grid cell: the same tuft always grows in the
+        // same spot, so recycling as you drive never makes grass swim.
+        const h1 = Math.abs(Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453) % 1;
+        const h2 = Math.abs(Math.sin(ix * 269.5 + iz * 183.3) * 28001.8384) % 1;
+        const h3 = Math.abs(Math.sin(ix * 113.5 + iz * 271.9) * 12543.1234) % 1;
+        const px = (ix + 0.15 + h1 * 0.7) * cell;
+        const pz = (iz + 0.15 + h2 * 0.7) * cell;
+        const dx = px - x; const dz = pz - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > R * R) continue;
+        const d = Math.sqrt(d2);
+        // Dense near the car, thinning with distance where blades are
+        // sub-pixel anyway; also shrinks to nothing at the rim (no pop).
+        const density = d < 22 ? 0.82 : 0.82 - 0.57 * ((d - 22) / (R - 22));
+        if (h3 > density) continue;
+        if (!this.mask.clearAt(px, pz)) continue;
+        const y = this.heightAt.at(px, pz);
+        if (!Number.isFinite(y)) continue;
+        // Skip steep banks / retaining edges where tufts would float.
+        if (Math.abs(this.heightAt.at(px + 1, pz) - y) > 0.9) continue;
+        if (Math.abs(this.heightAt.at(px, pz + 1) - y) > 0.9) continue;
+        const edgeFade = 1 - 0.9 * THREE.MathUtils.smoothstep(d, R - 9, R);
+        cand.push({
+          x: px, z: pz, y: y - 0.02, d2,
+          rot: h1 * Math.PI * 2,
+          scale: (0.75 + h2 * 0.75) * edgeFade,
+        });
+      }
+    }
+    cand.sort((a, b) => a.d2 - b.d2);
+    const n = Math.min(cand.length, this.capacity);
+    for (let i = 0; i < n; i += 1) {
+      const t = cand[i];
+      this._pos.set(t.x, t.y, t.z);
+      this._quat.setFromAxisAngle(this._up, t.rot);
+      this._scale.set(t.scale, t.scale * (0.85 + (i % 5) * 0.08), t.scale);
+      this._matrix.compose(this._pos, this._quat, this._scale);
+      this.mesh.setMatrixAt(i, this._matrix);
+    }
+    this.mesh.count = n;
+    this.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
 /**
  * Collision boxes from the building / water triangle meshes, for push-out
  * resolution. The sand table resolves a car-shaped circle out of these boxes
@@ -6746,22 +6955,197 @@ window.addEventListener('pointerup', (event) => {
 });
 
 // ---------------------------------------------------------------------------
-// Procedural surface variation (no textures): the GLB's grass is literally
-// one flat vertex colour and its asphalt another, so clone those two
-// materials and inject a tiny value-noise shader keyed on model-local XZ
-// (static, so it never swims when the world moves around the VR cockpit).
-// Large patches + fine speckle for grass; subtle speckle for asphalt.
-// Walls/roofs already carry hundreds of varied vertex colours, left alone.
+// Actual surface textures, generated in code: the GLB's grass is literally
+// one flat vertex colour and its asphalt another, with no UVs, so we paint
+// tileable asphalt/grass images on canvases and sample them by model-local
+// XZ in a shader (static, so they never swim when the world moves around
+// the VR cockpit). The images are multiplier maps (0.5 grey = neutral), so
+// the vertex colour and the per-preset time-of-day tint still multiply
+// through exactly as before. Every painted element is drawn at all nine
+// wrap offsets, so the tile edges match seamlessly; a second, rotated,
+// larger-scale sample of the same texture is blended in so the repeat
+// period (32 m asphalt / 16 m grass) never reads as a pattern over a long
+// stretch. Lane markings are separate geometry and stay untouched.
 // ---------------------------------------------------------------------------
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Draw fn(ctx) nine times, translated by -size/0/+size on both axes, so
+// anything crossing a tile edge wraps to the opposite edge: seamless.
+function drawWrapped(ctx, size, fn) {
+  for (const oy of [-size, 0, size]) {
+    for (const ox of [-size, 0, size]) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      fn();
+      ctx.restore();
+    }
+  }
+}
+
+function makeAsphaltTexture() {
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S; canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  const rnd = mulberry32(0xa59a17 ^ 0x5eed);
+  ctx.fillStyle = 'rgb(121,123,127)';
+  ctx.fillRect(0, 0, S, S);
+  // Large soft tonal patches (patched / weathered areas).
+  for (let i = 0; i < 90; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const rx = 30 + rnd() * 110; const ry = rx * (0.4 + rnd() * 0.6);
+    const dark = rnd() < 0.55;
+    ctx.fillStyle = dark
+      ? `rgba(88,90,96,${0.05 + rnd() * 0.09})`
+      : `rgba(152,150,144,${0.04 + rnd() * 0.07})`;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rnd() * 3, 0, 7); ctx.fill();
+    });
+  }
+  // Faint tar-sealed repair strips.
+  for (let i = 0; i < 7; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const w = 60 + rnd() * 160; const h = 14 + rnd() * 30; const a = rnd() * Math.PI;
+    ctx.fillStyle = `rgba(74,76,82,${0.1 + rnd() * 0.08})`;
+    drawWrapped(ctx, S, () => {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.fillRect(-w / 2, -h / 2, w, h); ctx.restore();
+    });
+  }
+  // Hairline cracks: short random walks.
+  ctx.strokeStyle = 'rgba(58,60,66,0.4)';
+  for (let i = 0; i < 16; i += 1) {
+    let x = rnd() * S; let y = rnd() * S; let a = rnd() * Math.PI * 2;
+    const pts = [[x, y]];
+    const steps = 6 + Math.floor(rnd() * 10);
+    for (let k = 0; k < steps; k += 1) {
+      a += (rnd() - 0.5) * 0.9;
+      x += Math.cos(a) * (6 + rnd() * 14);
+      y += Math.sin(a) * (6 + rnd() * 14);
+      pts.push([x, y]);
+    }
+    ctx.lineWidth = 0.8 + rnd() * 0.9;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath();
+      pts.forEach(([px, py], j) => (j ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      ctx.stroke();
+    });
+  }
+  // Aggregate stones: thousands of small light/dark chips, a few larger.
+  for (let i = 0; i < 9500; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const r = 0.6 + rnd() * 1.7;
+    const v = 72 + Math.floor(rnd() * 96); // 72..167 multiplier value
+    const warm = rnd() < 0.18;
+    ctx.fillStyle = warm
+      ? `rgba(${v + 14},${v + 4},${v - 12},${0.5 + rnd() * 0.5})`
+      : `rgba(${v},${v + 2},${v + 7},${0.5 + rnd() * 0.5})`;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.ellipse(x, y, r, r * (0.6 + rnd() * 0.5), rnd() * 3, 0, 7); ctx.fill();
+    });
+  }
+  for (let i = 0; i < 650; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const r = 2.2 + rnd() * 2.6;
+    const v = 84 + Math.floor(rnd() * 76);
+    ctx.fillStyle = `rgba(${v},${v + 2},${v + 6},${0.45 + rnd() * 0.4})`;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.7, rnd() * 3, 0, 7); ctx.fill();
+    });
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return tex;
+}
+
+function makeGrassTexture() {
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S; canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  const rnd = mulberry32(0x6a55eed);
+  // Multiplier base: deepens red/blue, keeps green, over the vertex colour.
+  ctx.fillStyle = 'rgb(104,127,80)';
+  ctx.fillRect(0, 0, S, S);
+  // Patchy lawn tones: yellow-green dry areas and deep green lush areas.
+  for (let i = 0; i < 110; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const rx = 26 + rnd() * 100; const ry = rx * (0.4 + rnd() * 0.6);
+    const dry = rnd() < 0.45;
+    ctx.fillStyle = dry
+      ? `rgba(150,146,84,${0.06 + rnd() * 0.1})`
+      : `rgba(70,104,58,${0.06 + rnd() * 0.11})`;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rnd() * 3, 0, 7); ctx.fill();
+    });
+  }
+  // Soil flecks showing through.
+  for (let i = 0; i < 1600; i += 1) {
+    const x = rnd() * S; const y = rnd() * S; const r = 0.7 + rnd() * 1.8;
+    ctx.fillStyle = `rgba(86,74,52,${0.25 + rnd() * 0.4})`;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.7, rnd() * 3, 0, 7); ctx.fill();
+    });
+  }
+  // Blade strokes: short leaning strokes in a spread of greens.
+  const palette = [
+    'rgba(88,132,62,', 'rgba(108,152,70,', 'rgba(128,168,78,',
+    'rgba(74,116,54,', 'rgba(148,172,84,', 'rgba(96,140,84,',
+  ];
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 15000; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const len = 3.5 + rnd() * 6;
+    const lean = (rnd() - 0.5) * 4;
+    ctx.strokeStyle = `${palette[Math.floor(rnd() * palette.length)]}${0.45 + rnd() * 0.5})`;
+    ctx.lineWidth = 0.8 + rnd() * 0.9;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + lean, y - len); ctx.stroke();
+    });
+  }
+  // A few dry straw blades for variety.
+  for (let i = 0; i < 700; i += 1) {
+    const x = rnd() * S; const y = rnd() * S;
+    const len = 3 + rnd() * 5; const lean = (rnd() - 0.5) * 5;
+    ctx.strokeStyle = `rgba(172,158,96,${0.3 + rnd() * 0.4})`;
+    ctx.lineWidth = 0.8;
+    drawWrapped(ctx, S, () => {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + lean, y - len); ctx.stroke();
+    });
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return tex;
+}
+
+let asphaltTex = null;
+let grassTex = null;
 function proceduralSurfaceMaterial(source, kind) {
+  if (!asphaltTex) asphaltTex = makeAsphaltTexture();
+  if (!grassTex) grassTex = makeGrassTexture();
   const mat = source.clone();
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSurfaceTex = { value: kind === 'grass' ? grassTex : asphaltTex };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vProcXZ;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvProcXZ = position.xz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec2 vProcXZ;
+        uniform sampler2D uSurfaceTex;
         float procHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float procNoise(vec2 p) {
           vec2 i = floor(p); vec2 f = fract(p);
@@ -6771,16 +7155,24 @@ function proceduralSurfaceMaterial(source, kind) {
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${kind === 'grass' ? `
+        // Grass image every 16 m, blended with a rotated 27 m sample so
+        // the tile repeat never lines up visibly; large lawn patches on top.
+        vec3 gTex = mix(texture2D(uSurfaceTex, vProcXZ / 16.0).rgb,
+                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 27.0 + 0.41).rgb,
+                        0.4);
+        diffuseColor.rgb *= gTex * 2.0;
         float patch = procNoise(vProcXZ * 0.014) * 0.65 + procNoise(vProcXZ * 0.07) * 0.35;
-        float speckle = procNoise(vProcXZ * 1.4) * 0.6 + procNoise(vProcXZ * 5.0) * 0.4;
-        diffuseColor.rgb *= mix(vec3(0.78, 0.9, 0.66), vec3(1.16, 1.1, 0.8), patch);
-        diffuseColor.rgb *= 0.9 + speckle * 0.2;` : `
-        float patch = procNoise(vProcXZ * 0.03);
-        float speckle = procNoise(vProcXZ * 2.2) * 0.6 + procNoise(vProcXZ * 8.0) * 0.4;
-        diffuseColor.rgb *= (0.92 + patch * 0.14) * (0.88 + speckle * 0.26);
-        diffuseColor.rgb *= vec3(1.03, 1.0, 0.97);`}`);
+        diffuseColor.rgb *= mix(vec3(0.86, 0.94, 0.76), vec3(1.1, 1.06, 0.84), patch);` : `
+        // Asphalt image every 32 m (a long stretch), blended with a
+        // rotated 53 m sample to break repetition; slow tonal drift on top.
+        vec3 aTex = mix(texture2D(uSurfaceTex, vProcXZ / 32.0).rgb,
+                        texture2D(uSurfaceTex, mat2(0.8, -0.6, 0.6, 0.8) * vProcXZ / 53.0 + 0.37).rgb,
+                        0.35);
+        diffuseColor.rgb *= aTex * 2.0;
+        float patch = procNoise(vProcXZ * 0.016);
+        diffuseColor.rgb *= (0.93 + patch * 0.13) * vec3(1.02, 1.0, 0.98);`}`);
   };
-  mat.customProgramCacheKey = () => `proc-${kind}`;
+  mat.customProgramCacheKey = () => `surftex-${kind}`;
   return mat;
 }
 
@@ -6868,8 +7260,8 @@ async function loadModel() {
   // Everything that asks for the ground (player car, AI cars, cameras) goes through here.
   state.height = { at: (x, z) => surface.at(x, z) ?? baseHeight.at(x, z), base: baseHeight, surface };
 
-  // Fun-light wiring for the neighbourhood: procedural grass/asphalt
-  // variation, ground-contact AO on walls/barriers, and registering every
+  // Fun-light wiring for the neighbourhood: generated asphalt/grass image
+  // textures, ground-contact AO on walls/barriers, and registering every
   // world material for the per-preset tint (the GLB is unlit, so tinting is
   // how golden hour / dusk actually reach the houses and streets).
   const landMesh = model.getObjectByName('land');
@@ -6890,6 +7282,15 @@ async function loadModel() {
 
   setStatus('Mapping buildings…', 'Building a collision grid from roofs and water');
   state.solid = buildSolidGrid([state.roofs, state.water], state.bounds, 2);
+  // Grass mask for the low-poly tufts: land first, then every surface that
+  // covers it (roads, driveways/paths, sidewalks, kerbs, water, roofs)
+  // blocks tufts, so they only grow on actual lawn.
+  const grassMask = new GrassMask(state.bounds, 1.25);
+  grassMask.addMesh(model.getObjectByName('land'), 1);
+  for (const name of ['paths', 'walks', 'kerbs', 'roads', 'water', 'roofs']) {
+    grassMask.addMesh(model.getObjectByName(name), 0);
+  }
+  state.grassTufts = new GrassTuftField(world, state.height, grassMask);
   state.trees = new TreeField(sidecar?.trees, center, 8);
   // Capacity 660 (was 720) offsets the fuller tree geometry below, keeping
   // the worst-case instanced triangle total about where it was.
@@ -7153,6 +7554,17 @@ function tick() {
       state.mediumTrees.update(focus.x, focus.z, dt);
     } else {
       state.mediumTrees.update(camera.position.x, camera.position.z, dt);
+    }
+  }
+  if (state.grassTufts) {
+    if (state.mode === 'drive') {
+      const focus = delivery.onFoot ? delivery.walker : car;
+      state.grassTufts.update(focus.x, focus.z, dt, true);
+    } else {
+      // Orbit/overview: tufts only when zoomed in close enough to see
+      // blades; from the full-map view they would be pure cost.
+      const close = camera.position.distanceTo(controls.target) < 140;
+      state.grassTufts.update(controls.target.x, controls.target.z, dt, close);
     }
   }
   // Sky dome + stars follow the camera (the world moves around the cockpit
