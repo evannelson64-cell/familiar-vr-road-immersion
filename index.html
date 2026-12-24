@@ -2180,8 +2180,12 @@ const CAR = {
   steerGain: 1.5,
   accel: 9.0,
   roll: 0.1,
-  brake: 13,
+  // Strong service brake (~1.7x the old 13 m/s^2) so the car stops
+  // decisively; reverse still engages if the brake stays held after
+  // stopping, after a short dwell (see updateCar).
+  brake: 22,
   reverse: 3.8,
+  reverseDwell: 0.35,
   roll: 0.1,
   drag: 0.0014,
   topSpeed: 26,
@@ -2932,6 +2936,7 @@ function resolveTreeCollisions() {
 }
 
 function updateCar(dt) {
+  const prevSpeed = car.speed;
   const speedAbs = Math.abs(car.speed);
   const steerLimit = CAR.maxSteer / (1 + speedAbs * 0.055);
   const targetSteer = input.steer * steerLimit;
@@ -2943,8 +2948,21 @@ function updateCar(dt) {
     else acceleration += CAR.accel * input.throttle * (1 - THREE.MathUtils.clamp(car.speed / CAR.topSpeed, 0, 0.9));
   }
   if (input.brake > 0) {
-    if (car.speed > 0.05) acceleration -= CAR.brake * input.brake;
-    else acceleration -= CAR.reverse * input.brake;
+    if (car.speed > 0.05) {
+      acceleration -= CAR.brake * input.brake;
+      car._brakeDwell = 0;
+    } else if (car.speed < -0.05) {
+      // Already reversing: keep backing up while held.
+      acceleration -= CAR.reverse * input.brake;
+    } else {
+      // Stopped with the brake still held: brief dwell at a standstill so
+      // the stronger brake doesn't slam straight into reverse, then
+      // reverse engages for as long as the brake stays held.
+      car._brakeDwell = (car._brakeDwell || 0) + dt;
+      if (car._brakeDwell > CAR.reverseDwell) acceleration -= CAR.reverse * input.brake;
+    }
+  } else {
+    car._brakeDwell = 0;
   }
   acceleration -= car.speed * CAR.roll;
   acceleration -= car.speed * speedAbs * CAR.drag;
@@ -2956,16 +2974,25 @@ function updateCar(dt) {
   const gravity = -Math.sin(Math.atan(slope)) * 9.8;
   acceleration += gravity * 0.85;
 
-  if (input.handbrake) acceleration -= Math.sign(car.speed) * 16;
+  if (input.handbrake) acceleration -= Math.sign(car.speed) * 28;
 
 
   car.speed += acceleration * dt;
+  // Strong brake can cross zero in a single frame; land exactly on a
+  // standstill and start the reverse dwell instead of jumping into reverse.
+  if (input.brake > 0 && prevSpeed > 0.05 && car.speed <= 0.05) {
+    car.speed = 0;
+    car._brakeDwell = dt;
+  }
   car.speed = THREE.MathUtils.clamp(car.speed, -CAR.reverseTop, CAR.topSpeed);
   car._lastAccel = acceleration;
   car._lastDt = dt;
   car._lastThrottle = input.throttle;
   car._lastSpeed = car.speed;
   if (Math.abs(car.speed) < 0.08 && input.throttle === 0 && input.brake === 0) car.speed = 0;
+  // During the brake-to-reverse dwell, hold a clean standstill (no creep
+  // from slope gravity, no jitter around zero).
+  if (input.brake > 0 && car._brakeDwell > 0 && car._brakeDwell <= CAR.reverseDwell && Math.abs(car.speed) < 0.2) car.speed = 0;
 
   if (speedAbs > 0.05) car.yaw += (car.speed / CAR.wheelbase) * Math.tan(car.steer * CAR.steerGain) * dt;
   if (car.yaw > Math.PI) car.yaw -= Math.PI * 2;

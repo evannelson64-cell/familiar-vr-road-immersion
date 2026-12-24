@@ -181,7 +181,7 @@ def scale_vehicle_types(scale):
 
     The routes file caps cars at maxSpeed 13.9 m/s with speedFactor 0.9, so
     raising only one of the two would clamp on faster roads. Scaling both keeps
-    the effective desired speed 1.8x the original everywhere. Only types
+    the effective desired speed 2.4x the original everywhere. Only types
     defined by the traffic routes are touched: SUMO's built-in DEFAULT_* types
     (bikes, pedestrians, etc.) and the player's synthetic 'ego' stay unchanged.
     """
@@ -406,8 +406,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--step-length", type=float, default=0.1)
-    ap.add_argument("--traffic-speed-scale", type=float, default=1.8,
-                    help="multiply AI vehicle desired speeds (default 1.8x)")
+    ap.add_argument("--traffic-speed-scale", type=float, default=2.4,
+                    help="multiply AI vehicle desired speeds (default 2.4x)")
     ap.add_argument("--warmup", type=float, default=120.0,
                     help="fast-forward this many sim seconds before streaming")
     ap.add_argument("--stop-when-empty", action="store_true")

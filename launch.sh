@@ -180,7 +180,7 @@ if ! port_listening 8765; then
     cd "$SUMO_NET" || exit 1
     PYTHONPATH="$SUMO_TOOLS" nohup "$VENV" -u "$ROOT/traffic/sumo_bridge.py" \
       --sumo "$SUMO_BIN" --config "$SUMO_NET/sumo.sumocfg" \
-      --traffic-speed-scale 1.8 \
+      --traffic-speed-scale 2.4 \
       --token "$TOKEN" --warmup 120 >>"$STATE/bridge.log" 2>&1 </dev/null &
     echo $! >"$STATE/bridge.pid"
   )
