@@ -674,3 +674,13 @@ piggy bank.
 The tinted windshield glass is removed from the cabin, the sky and
 lighting are brighter, and all three drop-off pads share one perfectly
 level height.
+
+
+Graphics "fun light" pass: Day / Golden hour / Dusk presets (web button and
+VR menu, remembered between sessions) with a gradient sky dome, sun glow,
+horizon fog, ACES tone mapping and a per-preset tint on the unlit world.
+Asphalt and grass now use generated tileable image textures (aggregate
+stones, cracks and tar strips; blade strokes and patchy lawn tones) sampled
+by ground position with a rotated second layer so repeats stay invisible
+over long stretches, plus instanced low-poly grass tufts that sway in the
+wind and only grow on lawn (never through roads, sidewalks or houses).
