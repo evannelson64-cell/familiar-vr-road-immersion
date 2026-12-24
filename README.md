@@ -586,6 +586,9 @@ plain `ws://localhost` server, so live traffic requires the local server.
   by Rob Tuytel, CC0 (resized to 512×512 and embedded in `index.html`).
 - Grass texture: [ambientCG "Grass004"](https://ambientcg.com/view?id=Grass004),
   CC0 (resized to 512×512 and embedded in `index.html`).
+- Grocery-bag kraft paper: [ambientCG "Cardboard002"](https://ambientcg.com/view?id=Cardboard002),
+  CC0 (resized to 512×512, colour-balanced, embedded in `index.html`; the
+  printed "Tuma Joe's Market" design is drawn over it in canvas).
 
 ## Live traffic with a token (Tailscale Funnel)
 
