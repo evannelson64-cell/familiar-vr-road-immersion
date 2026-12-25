@@ -293,10 +293,20 @@ Requires a venv with `pygame`, `websockets` and SUMO's `traci` on
 The current model contains **542 buildings**, **365 roads**, **7,865 trees**, and
 **397,131 triangles** across 12 meshes.
 
-The viewer also paints lane markings directly from the sidecar's OSM polylines:
-dashed yellow centre lines and solid white edge lines on **residential** and
-**tertiary** streets, draped over the sampled ground so they follow hills.
-Driveways, parking aisles and trails (`service`) stay plain.
+The viewer also paints lane markings at load time from the active map sidecar's
+OSM road data (class, lanes, width and oneway), draped on the baked road mesh so
+they follow the hills:
+
+- two-way public roads get double solid yellow centre lines,
+- multi-lane one-way roads get dashed white lane dividers,
+- wider through roads (tertiary and above) also get white edge lines,
+- service lanes, camp roads and parking aisles stay unmarked,
+- signalized junctions get white stop bars and ladder crosswalks.
+
+Junctions are reconstructed from the road geometry itself. The six busiest
+junctions (ranked by road hierarchy, then distance to the address) get
+three-lens traffic-signal props on mast arms. The lenses cycle red/yellow/green
+on a fixed 18.4 s phase; they are props for now and do not control traffic yet.
 
 ### Detailed car and cabin
 
